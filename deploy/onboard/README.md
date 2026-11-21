@@ -10,6 +10,7 @@ Everything needed to add a k3s host (host C, D, E …) to Swarmchestrate monitor
 | [`onboard-k3s-host.sh`](onboard-k3s-host.sh) | **new k3s host** | one-command onboarding with a chosen name / URL (alternative to zero-touch) |
 | [`e2e-check.sh`](e2e-check.sh) | **EMS host (host B)** | end-to-end check of one cluster: sidecar UI → EMS broker → OptimusDB |
 | [`kbtrust-query.sh`](kbtrust-query.sh) | any host reaching OptimusDB | reads trust records from `kbtrust` as a table / JSON / count, see [docs/query-kbtrust.md](../../docs/query-kbtrust.md) |
+| [`kbtrust-filter-test.sh`](kbtrust-filter-test.sh) | any host reaching OptimusDB | shows which filters OptimusDB accepts (nested paths, operators) on the live data |
 | [`../k3s/swch-metrics-gateway-onboard.yaml`](../k3s/swch-metrics-gateway-onboard.yaml) | (used by the scripts) | gateway template without per-host values |
 
 `swch-metrics-gateway-autoregister.yaml` is **not in the repository**: it holds the registration token and the fleet
@@ -21,7 +22,7 @@ API key, so `make-autoregister-manifest.sh` generates it on host B, next to itse
 ```bash
 cd /opt/iccs/Scripts/SetupK3sMetric
 R=https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard
-for f in make-autoregister-manifest.sh e2e-check.sh kbtrust-query.sh cloud-init-k3s-swch.yaml; do
+for f in make-autoregister-manifest.sh e2e-check.sh kbtrust-query.sh kbtrust-filter-test.sh cloud-init-k3s-swch.yaml; do
   sudo curl -fsSL "$R/$f" -o "$f"; done
 sudo chmod +x *.sh
 ```

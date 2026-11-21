@@ -81,9 +81,9 @@ Example (`trust_evidence`, A3):
 ```
 
 Top-level copies of the subject fields (`subject_kind`, `subject_name`,
-`subject_did`, `cluster`, `namespace`, `node`, `workload`) are included so the
-documents can be filtered with plain OptimusDB criteria. No nested-field
-matching is needed.
+`subject_did`, `cluster`, `namespace`, `node`, `workload`) make the common filters short. Nested fields can
+be filtered too, with dotted paths and operators (`"evidence.coverage":{"$lt":1}`): see
+[query-kbtrust.md](query-kbtrust.md#1-the-api).
 
 **Scores.** A1 `score` = availability ratio.
 A3 `score` = `max(0, 1 − events / (max_unplanned_restarts + 1))`: 1.0 with no

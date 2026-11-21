@@ -8,25 +8,35 @@
 #   bash kbtrust-query.sh type=monitoring_snapshot --json   # raw documents
 #   bash kbtrust-query.sh type=trust_evidence_history cluster=epm-server --count
 #   bash kbtrust-query.sh _id=trust:epm-server:node:epm-server:A1 --json
+#   bash kbtrust-query.sh subject.kind=pod evidence.source_metric=swch_k3s_pod_restarts   # nested paths
+#   bash kbtrust-query.sh --criteria '{"type":"trust_evidence","attribute_id":"A1","value":{"$lt":0.999}}'
+#   bash kbtrust-query.sh --criteria '{"type":"trust_evidence","evidence.coverage":{"$lt":1}}'
 #
-# Filters are key=value, combined with AND, matched on the top-level document fields. Without type= (or _id=),
+# Filters are key=value, combined with AND; a dotted key reaches a nested field (evidence.coverage). Operators
+# ($lt $lte $gt $gte $ne $in $regex $exists, $or) go in --criteria '<json>'. Without type= (or _id=),
 # type=trust_evidence is used. true/false and numbers are sent as JSON values, everything else as strings.
 # Env: ODB (default http://193.225.250.240/optimusdb1), TIMEOUT (default 30 s).
 set -euo pipefail
-case "${1:-}" in -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
+case "${1:-}" in -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 ODB="${ODB:-http://193.225.250.240/optimusdb1}" TIMEOUT="${TIMEOUT:-30}" python3 - "$@" <<'PY'
 import json, os, sys, urllib.request
 ODB, mode, crit = os.environ["ODB"].rstrip("/"), "table", {}
-for a in sys.argv[1:]:
+args = sys.argv[1:]
+while args:
+    a = args.pop(0)
     if a in ("--json", "--count", "--table"):
         mode = a[2:]; continue
+    if a == "--criteria" or a.startswith("--criteria="):
+        raw = a.split("=", 1)[1] if "=" in a else (args.pop(0) if args else "")
+        try:
+            crit.update(json.loads(raw))
+        except ValueError as e:
+            sys.exit(f"--criteria is not valid JSON: {e}")
+        continue
     if "=" not in a:
-        sys.exit(f"unknown argument {a!r}; usage: kbtrust-query.sh [key=value ...] [--json|--count]   (--help)")
+        sys.exit(f"unknown argument {a!r}; usage: kbtrust-query.sh [key=value ...] [--criteria JSON] [--json|--count]   (--help)")
     k, v = a.split("=", 1)
-    try:
-        crit[k] = json.loads(v) if v in ("true", "false") or v.replace(".", "", 1).lstrip("-").isdigit() else v
-    except ValueError:
-        crit[k] = v
+    crit[k] = json.loads(v) if v in ("true", "false") or v.replace(".", "", 1).lstrip("-").isdigit() else v
 if "_id" not in crit:
     crit.setdefault("type", "trust_evidence")
 body = json.dumps({"method": {"cmd": "crudget", "argcnt": 1}, "dstype": "kbtrust", "criteria": [crit]}).encode()

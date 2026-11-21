@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- `kbtrust-query.sh`: nested paths (`subject.kind=pod`) and `--criteria '<json>'` with operators;
+  `deploy/onboard/kbtrust-filter-test.sh`; `docs/query-kbtrust.md` corrected: OptimusDB `crudget` filters nested
+  fields and supports `$lt $lte $gt $gte $ne $in $regex $exists $contains $all $or $and`.
 - `deploy/README.md`: one page with the files per host (repo / generated on the host) and one command per host.
 - `deploy/onboard/kbtrust-query.sh` and `docs/query-kbtrust.md`: read the trust records from OptimusDB.
 - `docs/trust-optimusdb.md`: field reference (every column of the kbtrust documents and how it is computed);

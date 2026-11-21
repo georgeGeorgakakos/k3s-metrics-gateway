@@ -32,6 +32,7 @@ Working folder on hosts A and B: **`/opt/iccs/Scripts/SetupK3sMetric`**.
 | [`onboard/make-autoregister-manifest.sh`](onboard/make-autoregister-manifest.sh) | repo | builds the zero-touch file for new hosts |
 | [`onboard/e2e-check.sh`](onboard/e2e-check.sh) | repo | end-to-end check of one cluster (UI → EMS broker → OptimusDB) |
 | [`onboard/kbtrust-query.sh`](onboard/kbtrust-query.sh) | repo | reads the trust records from OptimusDB |
+| [`onboard/kbtrust-filter-test.sh`](onboard/kbtrust-filter-test.sh) | repo | shows which OptimusDB filters work (nested paths, operators) |
 | `hostB-ems.yaml` | **generated** (existing) | sidecar resources with the API key and UI password |
 | `swch-metrics-gateway-autoregister.yaml` | **generated** by `make-autoregister-manifest.sh` | one file for every new host: token, fleet API key, gateway (mode 600) |
 | `fleet-api-key` | **generated** by `make-autoregister-manifest.sh` | API key shared by the auto-registered gateways |
@@ -40,7 +41,7 @@ Working folder on hosts A and B: **`/opt/iccs/Scripts/SetupK3sMetric`**.
 cd /opt/iccs/Scripts/SetupK3sMetric
 B=https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy
 for f in hosts/hostB/upgrade-hostB.sh hosts/hostB/hostB-ems-sidecar-patch.yaml hosts/hostB/check-trust.sh \
-         onboard/make-autoregister-manifest.sh onboard/e2e-check.sh onboard/kbtrust-query.sh; do
+         onboard/make-autoregister-manifest.sh onboard/e2e-check.sh onboard/kbtrust-query.sh onboard/kbtrust-filter-test.sh; do
   sudo curl -fsSL "$B/$f" -o "$(basename "$f")"; done
 sudo chmod +x *.sh
 

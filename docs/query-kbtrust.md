@@ -22,9 +22,31 @@ flowchart LR
 | Body | `{"method":{"cmd":"crudget","argcnt":1},"dstype":"kbtrust","criteria":[{ <filters> }]}` |
 | Answer | `{"status":200, "data":[ <documents> ]}` |
 
-`criteria` holds one object. Its fields are matched exactly against the top-level fields of the
-documents and combined with **AND**. Nested fields (such as `subject.kind` or `evidence.*`) cannot be
-filtered on, which is why the sink copies the subject fields to the top level.
+`criteria` holds **one object**. Its conditions are combined with **AND**; a second object in the list is
+ignored by `crudget` (use `$or` instead). Every field can be filtered, at any depth:
+
+| Form | Example | Meaning |
+|---|---|---|
+| equality | `"cluster":"epm-server"` | exact match (strings, numbers, `true`/`false`) |
+| nested path | `"evidence.coverage":1`, `"subject.kind":"pod"`, `"slo.window":"30d"` | dots walk into objects |
+| `$lt` `$lte` `$gt` `$gte` | `"value":{"$lt":0.999}` | numeric comparison |
+| `$ne` | `"slo_met":{"$ne":true}` | not equal |
+| `$in` | `"subject_kind":{"$in":["node","control-plane"]}` | one of the values |
+| `$regex` | `"updated_at":{"$regex":"^2026-11-21"}`, `"_id":{"$regex":":A3$"}` | regular expression on text |
+| `$exists` | `"evidence.restart_counter":{"$exists":true}` | field present |
+| `$contains` · `$all` | `"evidence.recent_warning_reasons":{"$contains":"BackOff"}` | list contains one / all values (or substring of a text) |
+| `$or` · `$and` | `"$or":[{"subject_kind":"node"},{"subject_kind":"control-plane"}]` | logical combination |
+
+Source: `matchesCriteriaEnhanced` / `matchesCondition` in OptimusDB `app/service.go`.
+
+Watch out for three things:
+
+- **Always filter on `type` (and `attribute_id`) when using `$lt`/`$gt`.** A missing field counts as `0`, so
+  `"evidence.coverage":{"$lt":1}` alone also matches A3 documents, which have no coverage.
+- **Dates are text.** `$gte` on `updated_at` does not work (an ISO date is not a number); use `$regex` on the
+  prefix (`"^2026-11-21T2"`).
+- **A misspelt operator is ignored** and matches everything (`"$gtt"`). Run [`kbtrust-filter-test.sh`](../deploy/onboard/kbtrust-filter-test.sh)
+  to see every form against your data.
 
 ## 2. What is stored
 
@@ -95,8 +117,8 @@ Count only: append `| python3 -c "import sys,json;print(len(json.load(sys.stdin)
 
 ## 4. Helper script: `kbtrust-query.sh`
 
-Same queries with `key=value` filters, printed as a table (default), JSON or a count. Only `python3` is
-needed.
+Same queries with `key=value` filters (a dotted key reaches nested fields), or any JSON criteria with
+`--criteria`, printed as a table (default), JSON or a count. Only `python3` is needed.
 
 ```bash
 R=https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard
@@ -109,6 +131,10 @@ curl -fsSLO $R/kbtrust-query.sh && chmod +x kbtrust-query.sh
 ./kbtrust-query.sh type=trust_evidence_history cluster=epm-server --count
 ./kbtrust-query.sh type=monitoring_snapshot --json         # raw documents
 ./kbtrust-query.sh _id=trust:epm-server:node:epm-server:A1 --json
+./kbtrust-query.sh subject.kind=pod                         # nested path
+./kbtrust-query.sh --criteria '{"type":"trust_evidence","attribute_id":"A1","value":{"$lt":0.999}}'
+./kbtrust-query.sh --criteria '{"type":"trust_evidence","attribute_id":"A1","evidence.coverage":{"$lt":1}}'   # gaps
+./kbtrust-query.sh --criteria '{"type":"trust_evidence","attribute_id":"A3","evidence.unplanned_events":{"$gt":0}}'
 ODB=http://<other-host>/optimusdb1 ./kbtrust-query.sh      # another OptimusDB
 ```
 
@@ -121,6 +147,15 @@ TYPE                   ATTR CLUSTER         KIND          SUBJECT               
 trust_evidence         A1   epm-server      control-plane epm-server                                     100.0000%  1.000  ok   2026-11-21T20:14:00Z
 trust_evidence         A1   epm-server      node          epm-server                                      99.9100%  0.999  ok   2026-11-21T20:14:00Z
 trust_evidence         A3   epm-server      pod           optimusddc/optimusdb1-6d9f7c8b5-k2x7p                  1  0.667  ok   2026-11-21T20:14:00Z
+```
+
+### Test every filter form: `kbtrust-filter-test.sh`
+
+Runs 18 queries (top-level vs nested pairs, every operator, `$or`, a control that must return 0) and prints the
+number of documents for each. Pairs marked `(= above)` must give the same count.
+
+```bash
+curl -fsSLO $R/kbtrust-filter-test.sh && bash kbtrust-filter-test.sh
 ```
 
 ## 5. Other ways
@@ -140,5 +175,7 @@ trust_evidence         A3   epm-server      pod           optimusddc/optimusdb1-
 | `data` empty for `slo_met` | Sent as a string (`"false"`): it must be the JSON boolean `false` |
 | `data` empty for every query | The sink is not writing: `check-trust.sh` on host B shows `written`, `errors`, `last_error` |
 | `updated_at` older than a few minutes | Sidecar down or OptimusDB unreachable from host B: `kubectl -n default logs deploy/emsserver-ems-server -c swch-metrics-client --tail=50` |
-| Nothing filters on `subject.kind` | Nested fields cannot be matched: use the top-level `subject_kind` |
+| A filter with an operator returns everything | operator misspelt (ignored by OptimusDB); check with `kbtrust-filter-test.sh` |
+| `$lt` / `$gt` also returns other documents | missing fields count as 0: add `"type"` and `"attribute_id"` to the criteria |
+| Only the first condition set seems to apply | `crudget` reads only the first object in `criteria`: use `$or` inside one object |
 | Connection refused / timeout | Run from a host that reaches host A port 80; raise the wait with `TIMEOUT=90 ./kbtrust-query.sh …` |
