@@ -86,7 +86,7 @@ Gateway side: `GET /registration` (status and payload) · `POST /registration` (
 | EMS headers | `cluster`, `cluster-uid`, `gateway`, `label-*`, `source-endpoint` = that cluster's gateway URL |
 | EMS body | `{"metricValue", "level", "timestamp", "cluster"}`: `body_labels` (default `[cluster]`, set `[]` for the plain body). OptimusDB `ems_events`, which stores only bodies, can now tell clusters apart |
 | EMS instance | `instance_template` (default `{instance}`; use `{cluster}/{instance}` if node names repeat across clusters) |
-| OptimusDB `kbtrust` | `_id = trust:<cluster>:<kind>:<ns>/<name>:<A1\|A3>`, fields `cluster`, `cluster_uid`, `swarm_id`, `subject_did = did:swarm:<cluster>:...` |
+| OptimusDB `kbtrust` | `_id = trust:<cluster>:<kind>:<name>:<A1\|A3>` (pods: `<ns>/<pod>`), fields `cluster`, `cluster_uid`, `swarm_id`, `subject_did = did:swarm:<cluster>:...` |
 | UI | series named `<cluster>/<instance>`; a cluster filter in Samples and Topology |
 
 The cluster name comes from: the gateway entry's `cluster` field, then the gateway's topology (`CLUSTER_NAME` on that

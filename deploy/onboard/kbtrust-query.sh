@@ -7,7 +7,7 @@
 #   bash kbtrust-query.sh slo_met=false                     # SLO violations only
 #   bash kbtrust-query.sh type=monitoring_snapshot --json   # raw documents
 #   bash kbtrust-query.sh type=trust_evidence_history cluster=epm-server --count
-#   bash kbtrust-query.sh _id=trust:epm-server:node:/epm-server:A1 --json
+#   bash kbtrust-query.sh _id=trust:epm-server:node:epm-server:A1 --json
 #
 # Filters are key=value, combined with AND, matched on the top-level document fields. Without type= (or _id=),
 # type=trust_evidence is used. true/false and numbers are sent as JSON values, everything else as strings.

@@ -4,7 +4,7 @@ The EMS sidecar (`optimusdb_trust` sink) upserts trust evidence into OptimusDB u
 `kbtrust` data store. This page explains how to read it back: the raw API, ready-made `curl`
 queries, and the helper script [`deploy/onboard/kbtrust-query.sh`](../deploy/onboard/kbtrust-query.sh).
 
-- How the records are produced and the full document schema: [trust-optimusdb.md](trust-optimusdb.md)
+- **What every column means and how it is computed:** [trust-optimusdb.md → Field reference](trust-optimusdb.md#field-reference-every-column-and-how-it-is-produced)
 - Checking a newly added host end to end: [add-k3s-host.md](add-k3s-host.md) (test T5)
 
 ```mermaid
@@ -30,9 +30,9 @@ filtered on, which is why the sink copies the subject fields to the top level.
 
 | `type` | One document per | `_id` | Updated |
 |---|---|---|---|
-| `trust_evidence` | subject × attribute (latest value) | `trust:<cluster>:<kind>:<ns>/<name>:<A1\|A3>` | every flush (60 s), overwritten |
+| `trust_evidence` | subject × attribute (latest value) | `trust:<cluster>:<kind>:<name>:<A1\|A3>` (pods: `<ns>/<pod>`) | every flush (60 s), overwritten |
 | `trust_evidence_history` | subject × attribute × hour | `trust:…:<A1\|A3>:<YYYYMMDD>T<HH>`, plus `latest_id` | once per hour, kept |
-| `monitoring_snapshot` | subject (uptime, restarts, A1/A3 scores together) | `monitoring:<cluster>:<kind>:<ns>/<name>` | every flush, overwritten |
+| `monitoring_snapshot` | subject (uptime, restarts, A1/A3 scores together) | `monitoring:<cluster>:<kind>:<name>` | every flush, overwritten |
 
 Fields you can filter on:
 
@@ -43,13 +43,13 @@ Fields you can filter on:
 | `cluster` | registered cluster name (host A = `epm-server`) | `"cluster":"epm-server"` |
 | `cluster_uid`, `swarm_id` | cluster UID / swarm the cluster belongs to | `"swarm_id":"swarm-01"` |
 | `subject_kind` | `pod`, `node`, `control-plane` | `"subject_kind":"node"` |
-| `subject_name` | pod / node name | `"subject_name":"epm-server"` |
+| `subject_name` | pod name, node name, or `kube-apiserver` (control plane) | `"subject_name":"epm-server"` |
 | `namespace` | e.g. `optimusddc` (empty for nodes and the control plane) | `"namespace":"optimusddc"` |
 | `node`, `workload` | node the pod runs on, owning Deployment/StatefulSet | `"workload":"optimusdb1"` |
 | `slo_met` | `true` / `false` (JSON boolean, not a string) | `"slo_met":false` |
-| `_id` | exact document id | `"_id":"trust:epm-server:node:/epm-server:A1"` |
+| `_id` | exact document id | `"_id":"trust:epm-server:node:epm-server:A1"` |
 
-How to read a document:
+How to read a document (short version; every column: [Field reference](trust-optimusdb.md#field-reference-every-column-and-how-it-is-produced)):
 
 | Field | A1 Availability | A3 Operational stability |
 |---|---|---|
@@ -78,7 +78,7 @@ q() { curl -s -X POST "$ODB/swarmkb/command" -H 'Content-Type: application/json'
 | Control plane | `q '{"type":"trust_evidence","subject_kind":"control-plane"}'` |
 | One workload | `q '{"type":"trust_evidence","workload":"optimusdb1"}'` |
 | SLO violations | `q '{"type":"trust_evidence","slo_met":false}'` |
-| One document | `q '{"_id":"trust:epm-server:node:/epm-server:A1"}'` |
+| One document | `q '{"_id":"trust:epm-server:node:epm-server:A1"}'` |
 | Hourly history of one cluster | `q '{"type":"trust_evidence_history","cluster":"epm-server","attribute_id":"A1"}'` |
 | Monitoring snapshots | `q '{"type":"monitoring_snapshot","cluster":"epm-server"}'` |
 
@@ -108,7 +108,7 @@ curl -fsSLO $R/kbtrust-query.sh && chmod +x kbtrust-query.sh
 ./kbtrust-query.sh slo_met=false                           # SLO violations
 ./kbtrust-query.sh type=trust_evidence_history cluster=epm-server --count
 ./kbtrust-query.sh type=monitoring_snapshot --json         # raw documents
-./kbtrust-query.sh _id=trust:epm-server:node:/epm-server:A1 --json
+./kbtrust-query.sh _id=trust:epm-server:node:epm-server:A1 --json
 ODB=http://<other-host>/optimusdb1 ./kbtrust-query.sh      # another OptimusDB
 ```
 
@@ -130,7 +130,7 @@ trust_evidence         A3   epm-server      pod           optimusddc/optimusdb1-
 | Sidecar view, before OptimusDB (host B) | `curl -s -u admin:$PW http://193.225.251.34/swch-metrics-ui/api/trust` (`?attribute=A3`, `?kind=pod`, `?violations=true`) |
 | Sidecar vs OptimusDB side by side (host B) | `bash deploy/hosts/hostB/check-trust.sh [A1\|A3] [pod\|node\|control-plane]` |
 | optimusTrust `store_demo.py` | `python3 store_demo.py retrieve --store kbtrust --where type:trust_evidence --where attribute_id:A1` |
-| | `python3 store_demo.py retrieve --store kbtrust --raw '{"_id":"trust:epm-server:node:/epm-server:A1"}'` (`--where` splits on `:`, so use `--raw` for `_id`) |
+| | `python3 store_demo.py retrieve --store kbtrust --raw '{"_id":"trust:epm-server:node:epm-server:A1"}'` (`--where` splits on `:`, so use `--raw` for `_id`) |
 
 ## 6. Troubleshooting
 

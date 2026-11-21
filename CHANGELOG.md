@@ -3,6 +3,8 @@
 ## Unreleased
 - `deploy/README.md`: one page with the files per host (repo / generated on the host) and one command per host.
 - `deploy/onboard/kbtrust-query.sh` and `docs/query-kbtrust.md`: read the trust records from OptimusDB.
+- `docs/trust-optimusdb.md`: field reference (every column of the kbtrust documents and how it is computed);
+  corrected `_id` examples for nodes and the control plane (no `/` before the name).
 - `e2e-check.sh`: smaller `ems_events` query (200 events / 5 min, 90 s timeout); a slow OptimusDB answer is a
   warning, not a failure.
 - `make-autoregister-manifest.sh`: falls back to the template on `main`; the generated manifest and

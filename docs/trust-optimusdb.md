@@ -51,9 +51,9 @@ POST http://193.225.250.240/optimusdb1/swarmkb/command
 
 | `type` | `_id` | Purpose |
 |--------|-------|---------|
-| `trust_evidence` | `trust:<cluster>:<kind>:<ns>/<name>:<A1\|A3>` | latest value, upserted every flush |
+| `trust_evidence` | `trust:<cluster>:<kind>:<name>:<A1\|A3>` (pods: `<ns>/<pod>`) | latest value, upserted every flush |
 | `trust_evidence_history` | same + `:<YYYYMMDDTHH>` | hourly append-only copy (`history: true`) |
-| `monitoring_snapshot` | `monitoring:<cluster>:<kind>:<ns>/<name>` | per-subject snapshot in the optimusTrust shape (`device_did`, `monitoring.uptime`) |
+| `monitoring_snapshot` | `monitoring:<cluster>:<kind>:<name>` | per-subject snapshot in the optimusTrust shape (`device_did`, `monitoring.uptime`) |
 
 Example (`trust_evidence`, A3):
 
@@ -94,6 +94,127 @@ can recompute its own score from `value` and `evidence`.
 any check. The catalogue says missing checks must not be read as availability,
 so a low coverage means the A1 value rests on little evidence.
 
+## Field reference: every column and how it is produced
+
+### Where the inputs come from
+
+The sink computes nothing by calling k3s itself. It reads the samples the sidecar already collects for EMS:
+
+| Input sample | Collector (default interval) | Gateway endpoint | k3s source | Feeds |
+|---|---|---|---|---|
+| `swch_k3s_pod_running` (1 = Running, else 0) | `pod-utilisation` · `pod_overview` (60 s) | `/pods/overview` | pod `status.phase` from the core API | A1 pod |
+| `swch_k3s_pod_restarts` (lifetime counter) | `pod-utilisation` · `pod_overview` (60 s) | `/pods/overview` | sum of `restartCount` of the pod's containers | A3 pod |
+| `swch_k3s_node_ready` (1 / 0) | `topology` · `topology` (2 min) | `/topology` | node condition `Ready` | A1 + A3 node |
+| `swch_k3s_apiserver_readyz` (1 / 0) | `control-plane` · `apiserver_health` (30 s) | `/apiserver/health` | kube-apiserver `/readyz` | A1 + A3 control plane |
+| `swch_k3s_k8s_event` (Warning) | `warnings` · `events` (60 s) | `/events` | Kubernetes events with reason in `warning_reasons` | A3 evidence only |
+| topology document | `topology` (2 min) | `/topology` | `kube-system` namespace UID | `cluster_uid` |
+
+Every sample carries `cluster`, `cluster_uid`, `swarm_id` (set by the sidecar for the gateway it came from), so each
+cluster gets its own subjects. Only pods of the namespaces in `namespaces` (default `optimusddc`) are tracked.
+
+### How the values are computed
+
+Each sample is added to an **hourly bucket** of its subject. Buckets are kept in `/data/trust-state.json` on the
+sidecar PVC, so the windows survive a sidecar restart. Every `flush_interval` (60 s), each subject is evaluated over
+its window and the documents are upserted into `kbtrust`.
+
+| Attribute | Per sample | Value at flush | Score | SLO met |
+|---|---|---|---|---|
+| **A1** | `checks_total += 1`; `checks_ok += 1` if the sample is 1 | `checks_ok / checks_total` over the last `availability_window` (30 d) | = value | `value >= availability_slo` (0.995) |
+| **A3 pod** | if the restart counter grew since the last sample: `+ increase` | sum over the last `stability_window` (7 d) | `max(0, 1 − value / (max_unplanned_restarts + 1))` | `value <= max_unplanned_restarts` (2) |
+| **A3 node / control plane** | if the previous sample was 1 and this one is 0 (ready → not ready): `+1` | sum over the last 7 d | same | same |
+
+Rules:
+
+- **Rollouts are not restarts.** A redeployed pod gets a new name, so it is a new subject. Only container restarts
+  inside the same pod count.
+- **The first counter value is a baseline.** Restarts that happened before the sidecar first saw a pod do not count
+  (they stay visible in `evidence.restart_counter`).
+- **A3 for a pod** is written only after its restart counter has been seen once (or a warning event arrived).
+- **Forgotten subjects.** A subject not seen for a whole window (e.g. a deleted pod) is dropped from the sidecar
+  state. Its documents stay in OptimusDB with their last `updated_at`.
+- **Score** is an illustrative normalisation to 0–1. The TMS can recompute its own score from `value` and `evidence`.
+
+### Columns of `trust_evidence`
+
+| Column | Example | Meaning · how it is produced |
+|---|---|---|
+| `_id` | `trust:epm-server:pod:optimusddc/optimusdb1-6d9f7c8b5-k2x7p:A3` | `trust:<cluster>:<kind>:<name>:<A1\|A3>`; pods use `<namespace>/<pod>` as name. Node: `trust:epm-server:node:epm-server:A1`. Control plane: `trust:epm-server:control-plane:kube-apiserver:A1`. Same subject → same `_id`, so each flush overwrites the previous version |
+| `type` | `trust_evidence` | document kind (latest value) |
+| `attribute_id` | `A1` / `A3` | catalogue attribute |
+| `attribute` | `Availability` / `Operational stability` | catalogue name |
+| `role_in_tms` | `Conditional or calculable` / `Calculable` | role of the attribute in the Trust Management System, from the catalogue |
+| `unit` | `ratio` / `count/window` | unit of `value` |
+| `value` | `0.9991` / `1` | A1: available ÷ observed checks; A3: unplanned events in the window (see above) |
+| `score` | `0.9991` / `0.6667` | normalised 0–1 (see above) |
+| `slo.threshold` · `slo.operator` · `slo.window` | `0.995` · `>=` · `30d` | the target the value is compared with (sink options) |
+| `slo.catalogue_rule` | `Availability >= 99.5% in a defined 30-day period` | the rule text from the catalogue |
+| `slo_met` | `true` | `value` compared with `slo.threshold` using `slo.operator` |
+| `evidence` | object | the raw counts behind `value`, per attribute (next table) |
+| `window.start` | `2026-11-20T09:00:00Z` | start of the evaluated window: the later of *first time the subject was seen* and *now − window* |
+| `window.end` | `2026-11-21T20:14:00Z` | time of the flush |
+| `window.seconds` | `2592000` / `604800` | configured window length (30 d / 7 d) |
+| `updated_at` | `2026-11-21T20:14:00Z` | time of the flush that wrote the document: older than a few minutes means the sink stopped writing |
+| `subject` | object | `kind`, `name`, `namespace`, `node`, `cluster`, `did`, `workload` of the evaluated object |
+| `subject_kind` | `pod` / `node` / `control-plane` | copy of `subject.kind` (filterable) |
+| `subject_name` | `optimusdb1-6d9f7c8b5-k2x7p` / `epm-server` / `kube-apiserver` | pod name, node name, or `kube-apiserver` |
+| `subject_did` | `did:swarm:epm-server:pod:optimusddc:optimusdb1-…` | `did_map` entry if configured, else `did_template` (`did:swarm:{cluster}:{kind}:{id}`) |
+| `cluster` | `epm-server` | cluster name of the gateway the samples came from (registered name, or `CLUSTER_NAME`) |
+| `cluster_uid` | `4b0e…` | UID of the cluster's `kube-system` namespace (stable across IP or name changes) |
+| `swarm_id` | `swarm-01` | swarm the cluster belongs to (`SWARM_ID` on the gateway) |
+| `namespace` | `optimusddc` / empty | pod namespace; empty for nodes and the control plane |
+| `node` | `epm-server` | node the pod runs on (pods only) |
+| `workload` | `optimusdb1` | pods: pod name without the ReplicaSet / StatefulSet / DaemonSet suffix, so all pods of a Deployment share it; nodes: the node name |
+| `producer` | `{client, sink, node_id, version}` | which sidecar wrote it: client name, sink id, sidecar instance UUID, software version |
+
+### `evidence` of A1
+
+| Field | Meaning |
+|---|---|
+| `checks_ok` | samples in the window with value 1 (Running / Ready / readyz ok) |
+| `checks_total` | all samples in the window |
+| `hours_with_data` | hours in the window that had at least one sample |
+| `coverage` | `hours_with_data` ÷ hours from the first sample in the window to now (1.0 = no gaps). A low coverage means the value rests on little evidence: missing checks are **not** counted as available |
+| `source_metric` | the input metric (`swch_k3s_pod_running`, `swch_k3s_node_ready`, `swch_k3s_apiserver_readyz`) |
+| `method` | `available checks / observed checks` |
+
+### `evidence` of A3
+
+| Field | Meaning |
+|---|---|
+| `unplanned_events` | the A3 `value`: restarts (pods) or ready → not-ready transitions (nodes, control plane) in the window |
+| `warning_events` | Warning events in the window with a reason from `warning_reasons` (BackOff, OOMKilling, Unhealthy, Failed, Evicted, Rebooted, NodeNotReady). Evidence only: they do not change `value` |
+| `recent_warning_reasons` | the last 5 such reasons |
+| `restart_counter` | pods: the current lifetime restart counter from Kubernetes |
+| `source_metric` | `swch_k3s_pod_restarts`, `swch_k3s_node_ready` or `swch_k3s_apiserver_readyz` |
+| `method` | `increase of container restart counter` or `ready -> not-ready transitions` |
+
+### Columns of `trust_evidence_history`
+
+Same columns as `trust_evidence`, written once per hour (`history: true`), never overwritten:
+
+| Column | Meaning |
+|---|---|
+| `_id` | the `trust_evidence` id + `:<YYYYMMDD>T<HH>` (UTC hour), e.g. `…:A1:20261121T20` |
+| `type` | `trust_evidence_history` |
+| `latest_id` | `_id` of the matching `trust_evidence` document |
+
+### Columns of `monitoring_snapshot`
+
+One per subject, in the shape optimusTrust already reads, overwritten every flush:
+
+| Column | Meaning |
+|---|---|
+| `_id` | `monitoring:<cluster>:<kind>:<name>` (pods: `<namespace>/<pod>`) |
+| `type` | `monitoring_snapshot` |
+| `device_did` · `device_name` · `device_type` | = `subject_did`, `subject_name`, `subject_kind` |
+| `monitoring.uptime` | the A1 value (`null` if not computed yet) |
+| `monitoring.unplanned_restarts` | the A3 value (`null` if not computed yet) |
+| `attributes.A1` · `attributes.A3` | the A1 and A3 scores |
+| `last_seen` | time of the last sample for this subject |
+| `updated_at` · `producer` | as in `trust_evidence` |
+| `subject_kind`, `cluster`, `cluster_uid`, `swarm_id`, `namespace`, `node`, `workload` | same as in `trust_evidence` (filterable) |
+
 ## Configuration
 
 ```yaml
@@ -133,6 +254,7 @@ With `render_manifest.py` (new deployments): add
 
 ## Checking it
 
+Every column is explained in [Field reference](#field-reference-every-column-and-how-it-is-produced) above.
 All the read queries (filters, `curl` one-liners, the `kbtrust-query.sh` helper) are in
 [query-kbtrust.md](query-kbtrust.md). In short:
 
@@ -160,7 +282,7 @@ python3 store_demo.py retrieve --store kbtrust --where type:monitoring_snapshot 
 ## Several clusters (v0.3)
 
 With several gateways ([docs/multi-cluster.md](multi-cluster.md)) every subject is kept per cluster:
-`trust:<cluster>:<kind>:<ns>/<name>:<A1|A3>`, with `cluster`, `cluster_uid` and `swarm_id` in each document. Two
+`trust:<cluster>:<kind>:<name>:<A1|A3>`, with `cluster`, `cluster_uid` and `swarm_id` in each document. Two
 clusters with a node of the same name produce separate documents. Query one cluster with
 `{"type":"trust_evidence","cluster":"edge-07"}`.
 
