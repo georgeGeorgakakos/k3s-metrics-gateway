@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- `deploy/README.md`: one page with the files per host (repo / generated on the host) and one command per host.
+- `deploy/onboard/kbtrust-query.sh` and `docs/query-kbtrust.md`: read the trust records from OptimusDB.
+- `e2e-check.sh`: smaller `ems_events` query (200 events / 5 min, 90 s timeout); a slow OptimusDB answer is a
+  warning, not a failure.
+- `make-autoregister-manifest.sh`: falls back to the template on `main`; the generated manifest and
+  `fleet-api-key` are in `.gitignore`. Docs download the scripts from `main`.
+- Fix: a gateway registering for the first time is matched with an existing hand-configured entry whose URL is
+  an `${ENV:-default}` placeholder (before, it was added a second time and polled twice).
+
 ## 0.3.1: zero-touch onboarding
 - The gateway works out its public URL (`http://<control-plane node ExternalIP/InternalIP><ROOT_PATH>`) and cluster
   name (control-plane node name) when `PUBLIC_URL` / `CLUSTER_NAME` are not set; overrides `PUBLIC_HOST`,

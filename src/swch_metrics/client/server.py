@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from .. import __version__
 from .collectors import describe
-from .config import ConfigStore, normalize_raw, slug, validate
+from .config import ConfigStore, expand_env, normalize_raw, slug, validate
 from .engine import Engine
 from .sinks import describe_sinks
 
@@ -199,7 +199,7 @@ def create_app(store: ConfigStore, engine: Engine | None = None) -> FastAPI:
         gws = raw["gateways"]
         # 1. same cluster (UID) -> 2. same URL -> 3. new entry
         g = next((x for x in gws if uid and x.get("cluster_uid") == uid), None) \
-            or next((x for x in gws if str(x.get("url", "")).rstrip("/") == url), None)
+            or next((x for x in gws if str(expand_env(x.get("url", ""))).rstrip("/") == url), None)
         action = "updated"
         if g is None:
             gid = slug(name or (uid or "")[:8] or url.split("//", 1)[-1].split("/")[0], "cluster")

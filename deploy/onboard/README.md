@@ -1,7 +1,7 @@
 # deploy/onboard: adding k3s hosts
 
-Everything needed to add a k3s host (host C, D, E …) to Swarmchestrate monitoring. Full guide with diagrams:
-[docs/add-k3s-host.md](../../docs/add-k3s-host.md).
+Everything needed to add a k3s host (host C, D, E …) to Swarmchestrate monitoring. Which file goes on which host:
+[deploy/README.md](../README.md). Full guide with diagrams: [docs/add-k3s-host.md](../../docs/add-k3s-host.md).
 
 | File | Runs on | Purpose |
 |------|---------|---------|
@@ -12,16 +12,22 @@ Everything needed to add a k3s host (host C, D, E …) to Swarmchestrate monitor
 | [`kbtrust-query.sh`](kbtrust-query.sh) | any host reaching OptimusDB | reads trust records from `kbtrust` as a table / JSON / count, see [docs/query-kbtrust.md](../../docs/query-kbtrust.md) |
 | [`../k3s/swch-metrics-gateway-onboard.yaml`](../k3s/swch-metrics-gateway-onboard.yaml) | (used by the scripts) | gateway template without per-host values |
 
-All of them are also attached to every GitHub release (`v0.3.1` …).
+`swch-metrics-gateway-autoregister.yaml` is **not in the repository**: it holds the registration token and the fleet
+API key, so `make-autoregister-manifest.sh` generates it on host B, next to itself
+(`/opt/iccs/Scripts/SetupK3sMetric/`, mode 600, with `fleet-api-key`). Both are excluded by `.gitignore`.
 
 ## Get the tools onto the EMS host (host B)
 
 ```bash
 cd /opt/iccs/Scripts/SetupK3sMetric
-V=0.3.1; R=https://github.com/georgeGeorgakakos/k3s-metrics-gateway/releases/download/v$V
-sudo curl -fsSLO $R/make-autoregister-manifest.sh -fsSLO $R/e2e-check.sh -fsSLO $R/cloud-init-k3s-swch.yaml
-sudo chmod +x make-autoregister-manifest.sh e2e-check.sh
+R=https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard
+for f in make-autoregister-manifest.sh e2e-check.sh kbtrust-query.sh cloud-init-k3s-swch.yaml; do
+  sudo curl -fsSL "$R/$f" -o "$f"; done
+sudo chmod +x *.sh
 ```
+
+The scripts come from `main`; the image they install is set by `VERSION` (default `0.3.1`). Release assets carry
+the scripts as they were at that tag.
 
 ## A · Zero-touch (no command on the new host)
 
@@ -29,8 +35,10 @@ sudo chmod +x make-autoregister-manifest.sh e2e-check.sh
 # host B, once (again only if the token changes)
 bash make-autoregister-manifest.sh                     # -> swch-metrics-gateway-autoregister.yaml (mode 600)
 
-# new host: copy the file there, then
-sudo install -m 600 swch-metrics-gateway-autoregister.yaml /var/lib/rancher/k3s/server/manifests/
+# host B -> new host
+scp swch-metrics-gateway-autoregister.yaml <user>@<new-host>:/tmp/
+# new host
+sudo install -m 600 /tmp/swch-metrics-gateway-autoregister.yaml /var/lib/rancher/k3s/server/manifests/ && rm /tmp/swch-metrics-gateway-autoregister.yaml
 #   or put it in the VM user-data (cloud-init-k3s-swch.yaml) / the cluster-builder manifests
 
 # host B
@@ -44,7 +52,7 @@ bash e2e-check.sh <hostname-of-the-new-host>
 sudo k3s kubectl -n default get secret swch-metrics-gateway-auth -o jsonpath='{.data.REGISTRATION_TOKEN}' | base64 -d; echo
 
 # new host
-curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/v0.3.1/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
+curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
 sudo REGISTER_URL=http://193.225.251.34/swch-metrics-ui/api/register REGISTER_TOKEN=<token> \
      CLUSTER_NAME=<unique-name> SWARM_ID=swarm-01 bash onboard-k3s-host.sh
 

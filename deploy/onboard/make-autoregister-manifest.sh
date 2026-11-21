@@ -19,6 +19,7 @@ SWARM_ID="${SWARM_ID:-swarm-01}"
 OUT="${OUT:-$DIR/swch-metrics-gateway-autoregister.yaml}"
 REL="https://github.com/georgeGeorgakakos/k3s-metrics-gateway/releases/download/v${VERSION}/swch-metrics-gateway-onboard.yaml"
 RAW="https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/v${VERSION}/deploy/k3s/swch-metrics-gateway-onboard.yaml"
+MAIN="https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/k3s/swch-metrics-gateway-onboard.yaml"
 die() { echo "  ✗ $*"; exit 1; }
 
 TOKEN="$($K -n default get secret swch-metrics-gateway-auth -o jsonpath='{.data.REGISTRATION_TOKEN}' 2>/dev/null | base64 -d 2>/dev/null || true)"
@@ -33,7 +34,7 @@ KEY="$(cat "$KEYF")"
 
 TPL="$(mktemp)"; trap 'rm -f "$TPL"' EXIT
 if [ -n "${TEMPLATE:-}" ]; then cp "$TEMPLATE" "$TPL"
-else curl -fsSL "$REL" -o "$TPL" 2>/dev/null || curl -fsSL "$RAW" -o "$TPL" || die "cannot download the v$VERSION gateway template"; fi
+else curl -fsSL "$REL" -o "$TPL" 2>/dev/null || curl -fsSL "$RAW" -o "$TPL" 2>/dev/null || curl -fsSL "$MAIN" -o "$TPL" || die "cannot download the v$VERSION gateway template"; fi
 grep -q "k3s-metrics-gateway:${VERSION}" "$TPL" || echo "  ! template image is not ${VERSION}: $(grep -o 'k3s-metrics-gateway:[0-9.]*' "$TPL" | head -1)"
 echo "  ✓ gateway template v$VERSION"
 

@@ -41,6 +41,8 @@ tunnel). No other port has to be opened.
 
 ### Files in this repository
 
+Short version, per host: [deploy/README.md](../deploy/README.md).
+
 | File | Runs on | Used in |
 |------|---------|---------|
 | [`deploy/hosts/hostB/`](../deploy/hosts/) `upgrade-hostB.sh`, `hostB-ems-sidecar-patch.yaml`, `check-trust.sh` | host B (EMS) | section 0 |
@@ -49,15 +51,19 @@ tunnel). No other port has to be opened.
 | [`deploy/onboard/cloud-init-k3s-swch.yaml`](../deploy/onboard/cloud-init-k3s-swch.yaml) | new VM (user-data) | section 1 |
 | [`deploy/onboard/onboard-k3s-host.sh`](../deploy/onboard/onboard-k3s-host.sh) | new host | section 2 (one command) |
 | [`deploy/onboard/e2e-check.sh`](../deploy/onboard/e2e-check.sh) | host B | sections 1–3 |
+| [`deploy/onboard/kbtrust-query.sh`](../deploy/onboard/kbtrust-query.sh) | any host | section 3 (T5), [query-kbtrust.md](query-kbtrust.md) |
 | [`deploy/k3s/swch-metrics-gateway-onboard.yaml`](../deploy/k3s/swch-metrics-gateway-onboard.yaml) | (used by the scripts) | sections 1–2 |
 
-The `deploy/onboard` files are also attached to every GitHub release. Get them onto host B with:
+Generated on host B and **not in the repository** (they hold keys): `swch-metrics-gateway-autoregister.yaml` and
+`fleet-api-key`, written by `make-autoregister-manifest.sh` into `/opt/iccs/Scripts/SetupK3sMetric/`.
+
+Get the scripts onto host B (always from `main`; the image version is set by `VERSION`, default `0.3.1`):
 
 ```bash
 cd /opt/iccs/Scripts/SetupK3sMetric
 B=https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy
 for f in hosts/hostB/upgrade-hostB.sh hosts/hostB/hostB-ems-sidecar-patch.yaml hosts/hostB/check-trust.sh \
-         onboard/e2e-check.sh onboard/make-autoregister-manifest.sh onboard/cloud-init-k3s-swch.yaml; do
+         onboard/e2e-check.sh onboard/make-autoregister-manifest.sh onboard/kbtrust-query.sh onboard/cloud-init-k3s-swch.yaml; do
   sudo curl -fsSL "$B/$f" -o "$(basename $f)"; done
 sudo chmod +x *.sh
 ```
@@ -88,7 +94,7 @@ password and token from the files and Secrets that stay on the hosts.
 
 | # | Where | Command | Result |
 |---|-------|---------|--------|
-| 0.1 | GitHub | push `main`, then `git tag v0.3.1 && git push origin v0.3.1` | Release builds `ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.3.1` |
+| 0.1 | GitHub | push `main`, then `git tag v0.3.1 && git push origin v0.3.1` (done for 0.3.1) | Release builds `ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.3.1` |
 | 0.2 | Host B | `TRUST_NS=optimusddc bash upgrade-hostB.sh` | sidecar v0.3.1, registration open, prints **REGISTRATION TOKEN** |
 | 0.3 | Host A | `bash upgrade-hostA.sh <token>` | host A registers itself as `epm-server` |
 | 0.4 | Host B | `bash e2e-check.sh epm-server` | `RESULT: ALL CHECKS PASSED ✓` |
@@ -122,7 +128,7 @@ flowchart TB
 | Step | Where | Command |
 |------|-------|---------|
 | 1 | host B, once | `bash make-autoregister-manifest.sh` → `swch-metrics-gateway-autoregister.yaml` (mode 600: holds the token) |
-| 2a | existing k3s host | copy the file (`scp`), then `sudo install -m 600 swch-metrics-gateway-autoregister.yaml /var/lib/rancher/k3s/server/manifests/` |
+| 2a | existing k3s host | on host B `scp /opt/iccs/Scripts/SetupK3sMetric/swch-metrics-gateway-autoregister.yaml <user>@<host>:/tmp/`, then on the host `sudo install -m 600 /tmp/swch-metrics-gateway-autoregister.yaml /var/lib/rancher/k3s/server/manifests/` |
 | 2b | new VM | user-data from [`deploy/onboard/cloud-init-k3s-swch.yaml`](../deploy/onboard/cloud-init-k3s-swch.yaml) (paste `base64 -w0` of the file) |
 | 2c | cluster-builder | add the file to the manifests it deploys |
 | 3 | host B | `bash e2e-check.sh <node-name>` (or the Gateways tab) |
@@ -187,7 +193,7 @@ sudo k3s kubectl -n default get secret swch-metrics-gateway-auth -o jsonpath='{.
 ### Step 3 · Onboard (on the new host)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/v0.3.1/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
+curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
 sudo REGISTER_URL=http://193.225.251.34/swch-metrics-ui/api/register \
      REGISTER_TOKEN=<token from step 2> \
      CLUSTER_NAME=edge-07 SWARM_ID=swarm-01 \
@@ -316,6 +322,9 @@ bash e2e-check.sh                  # every registered cluster
 == 5. OptimusDB                  ✓ 12 A1 + 12 A3  ✓ updated < 5 min  ✓ monitoring_snapshot  ✓ history  ✓ ems_events
 RESULT: ALL CHECKS PASSED ✓
 ```
+
+`ems_events` is read from an OptimusDB endpoint that can be slow on a large table. A slow answer is shown as ⚠ and
+does not fail the check. Tune it with `EVENTS_LIMIT` / `EVENTS_MIN` / `EVENTS_TIMEOUT` (default 200 / 5 min / 90 s).
 
 ---
 

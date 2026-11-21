@@ -45,6 +45,8 @@ The gateway is shipped as a **k3s auto-deploy manifest**, so it fits the existin
 EMS is still deployed by [`swchmonclient`](https://github.com/Swarmchestrate/monitoring-client) as before.
 The gateway detects the EMS Deployment and attaches the sidecar automatically.
 
+**👉 Deploying on the Swarmchestrate test bed? Start with [deploy/README.md](deploy/README.md): which file goes on which host, and the command to run.**
+
 **👉 [Try the UI with simulated data](https://georgegeorgakakos.github.io/k3s-metrics-gateway/demo/)** (runs entirely in the browser)
 
 ---
@@ -465,9 +467,13 @@ Repository layout:
 ```text
 src/swch_metrics/gateway/   FastAPI gateway, topology publisher, EMS sidecar attacher
 src/swch_metrics/client/    engine, collectors/, sinks/, config, UI server, ui/ (static, no CDN needed)
-deploy/k3s/                 k3s auto-deploy manifest (generated)
+deploy/README.md            which file goes on which host (start here)
+deploy/hosts/               scripts for the existing hosts A and B
+deploy/onboard/             adding k3s hosts (zero-touch, one command), e2e-check.sh, kbtrust-query.sh
+deploy/k3s/                 k3s auto-deploy manifest and onboarding template (generated)
 deploy/ems/                 manual sidecar patch (generated)
 deploy/examples/            client configs, standalone client, cluster-builder example
+docs/                       guides, ArchiMate model, E2E slide guide
 scripts/                    render_manifest.py, build_demo_data.py, build_site.py
 ```
 
@@ -477,7 +483,9 @@ Pushing a tag `vX.Y.Z` that matches `pyproject.toml` triggers [`release.yml`](.g
 
 1. Builds a multi-arch image (`linux/amd64`, `linux/arm64` for edge nodes) and pushes it to GHCR.
 2. Renders the manifests with that image tag.
-3. Attaches `swch-metrics-gateway.yaml` and `ems-sidecar-patch.yaml` to the GitHub release.
+3. Attaches to the GitHub release: `swch-metrics-gateway.yaml`, `ems-sidecar-patch.yaml`,
+   `swch-metrics-gateway-onboard.yaml` and the onboarding scripts (`onboard-k3s-host.sh`, `e2e-check.sh`,
+   `kbtrust-query.sh`, `make-autoregister-manifest.sh`, `cloud-init-k3s-swch.yaml`).
 
 The image name comes from the repository owner, so the workflow works under the org or a personal fork.
 
@@ -497,7 +505,7 @@ sidecar, and EMS receives that cluster's metrics, labelled with its `cluster`, w
 
 ```bash
 # on the new k3s host
-curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/v0.3.1/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
+curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
 sudo REGISTER_URL=http://<ems-host>/swch-metrics-ui/api/register REGISTER_TOKEN=<token> \
      CLUSTER_NAME=edge-07 SWARM_ID=swarm-01 bash onboard-k3s-host.sh
 ```
@@ -520,7 +528,8 @@ sequenceDiagram
     end
 ```
 
-**Zero-touch:** `bash make-autoregister-manifest.sh` on the EMS host builds one file; dropped into
+**Zero-touch:** `bash make-autoregister-manifest.sh` on the EMS host builds one file (generated there, never in
+git: it holds the token); dropped into
 `/var/lib/rancher/k3s/server/manifests/` of any new k3s host (VM image, cloud-init, cluster-builder) it makes that
 host register itself, named after its node, with no command on the host.
 
@@ -531,7 +540,8 @@ Step-by-step guide with diagrams and the end-to-end test (UI → EMS → Optimus
 
 | Document | Content |
 |---|---|
-| [deploy/onboard/](deploy/onboard/) · [deploy/hosts/](deploy/hosts/) | Scripts for new k3s hosts (zero-touch manifest, one-command onboarding, end-to-end check) and for the existing hosts A and B |
+| [deploy/README.md](deploy/README.md) | **Start here:** which file goes on which host, which files are generated on the hosts, one command per host |
+| [deploy/onboard/](deploy/onboard/) · [deploy/hosts/](deploy/hosts/) | Scripts for new k3s hosts (zero-touch manifest, one-command onboarding, end-to-end check, kbtrust query) and for the existing hosts A and B |
 | [docs/add-k3s-host.md](docs/add-k3s-host.md) | **Step by step: add a new k3s host** (commands per host, diagrams) and the end-to-end test from the sidecar UI to the OptimusDB records |
 | [docs/multi-cluster.md](docs/multi-cluster.md) | One EMS sidecar for many k3s clusters; automatic gateway registration and onboarding of new hosts |
 | [docs/trust-optimusdb.md](docs/trust-optimusdb.md) | Trust evidence (A1 Availability, A3 Operational stability) persisted in OptimusDB `kbtrust` |

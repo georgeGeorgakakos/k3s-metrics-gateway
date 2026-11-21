@@ -35,7 +35,7 @@ For hosts created by automation (VM image, cloud-init, cluster-builder) use the 
 On the new host (k3s with the default Traefik, port 80 reachable from the EMS host):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/v0.3.1/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
+curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/onboard/onboard-k3s-host.sh -o onboard-k3s-host.sh
 sudo REGISTER_URL=http://193.225.251.34/swch-metrics-ui/api/register \
      REGISTER_TOKEN=<registration token of the EMS sidecar> \
      CLUSTER_NAME=edge-07 SWARM_ID=swarm-01 \
@@ -104,4 +104,7 @@ host), then the gateway id.
 
 Configs with the old single `gateway:` are converted automatically to `gateways: [{id: default, ...}]`. When that
 host's gateway registers for the first time, it matches the existing entry by URL and updates it in place.
+An entry whose URL is an `${ENV:-default}` placeholder is matched on the expanded URL from the release after 0.3.1;
+with the 0.3.1 sidecar it is added a second time: delete the old one in the Gateways tab
+(or `DELETE /api/gateways/default`).
 Trust state written by v0.2 keeps its cluster (`TRUST_CLUSTER`), so the OptimusDB `_id`s do not change.

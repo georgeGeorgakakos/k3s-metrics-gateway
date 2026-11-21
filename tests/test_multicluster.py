@@ -365,3 +365,14 @@ def test_cluster_name_defaults_to_control_plane_node(clean_env):
     assert R.cluster_name(TOPO) == "edge-09"
     p = R.registration_payload(TOPO)
     assert p["cluster_name"] == "edge-09" and p["url"] == "http://203.0.113.7/swch-metrics"
+
+
+def test_registration_matches_url_behind_env_placeholder(tmp_path, monkeypatch):
+    """v0.3.1 bug: the hand-configured entry kept ${GATEWAY_URL:-...}; host A then registered a duplicate."""
+    monkeypatch.setenv("REGISTRATION_TOKEN", TOKEN)
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    c, store = app_client(tmp_path, monkeypatch, raw_cfg(tmp_path, [
+        {"id": "default", "url": "${GATEWAY_URL:-http://gw-a.test/swch-metrics}", "api_key": "${GATEWAY_API_KEY:-}"}]))
+    with c:
+        r = reg(c, {"url": "http://gw-a.test/swch-metrics", "cluster_name": "epm-server", "cluster_uid": "uid-a"}).json()
+        assert r["id"] == "default" and r["action"] == "updated" and len(store.raw["gateways"]) == 1
