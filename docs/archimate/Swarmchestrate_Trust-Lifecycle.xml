@@ -1,0 +1,577 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengroup.org/xsd/archimate/3.0/ http://www.opengroup.org/xsd/archimate/3.1/archimate3_Diagram.xsd" identifier="id-swch-trust-lifecycle">
+  <name xml:lang="en">Swarmchestrate · trust evidence lifecycle (k3s → sidecar state → kbtrust)</name>
+  <documentation xml:lang="en">Where every field of the kbtrust trust documents is calculated and stored: k3s sources on host A, polls by the EMS sidecar on host B, the sidecar state (memory and /data/trust-state.json on the PVC), the 60 s evaluation of A1 and A3, the hourly history copy, and the kbtrust documents in OptimusDB grouped by timing. Horizon Europe Swarmchestrate, Grant 101135012.</documentation>
+  <elements>
+    <element identifier="id-grp_a" xsi:type="Grouping">
+      <name xml:lang="en">Host A · k3s (cluster epm-server) · 193.225.250.240</name>
+    </element>
+    <element identifier="id-s_phase" xsi:type="DataObject">
+      <name xml:lang="en">Pod status.phase</name>
+      <documentation xml:lang="en">Kubernetes core API. Gateway turns it into swch_k3s_pod_running = 1 if Running else 0.</documentation>
+    </element>
+    <element identifier="id-s_restart" xsi:type="DataObject">
+      <name xml:lang="en">Pod containerStatuses[].restartCount</name>
+      <documentation xml:lang="en">Kubernetes restart counter of each container. The gateway sums them per pod (swch_k3s_pod_restarts).</documentation>
+    </element>
+    <element identifier="id-s_ready" xsi:type="DataObject">
+      <name xml:lang="en">Node condition Ready</name>
+      <documentation xml:lang="en">swch_k3s_node_ready = 1 if Ready=True else 0.</documentation>
+    </element>
+    <element identifier="id-s_readyz" xsi:type="DataObject">
+      <name xml:lang="en">kube-apiserver /readyz</name>
+      <documentation xml:lang="en">swch_k3s_apiserver_readyz = 1 if ok else 0.</documentation>
+    </element>
+    <element identifier="id-s_events" xsi:type="DataObject">
+      <name xml:lang="en">Events type=Warning (reason, object)</name>
+      <documentation xml:lang="en">Only reasons in warning_reasons: BackOff, OOMKilling, Unhealthy, Failed, Evicted, Rebooted, NodeNotReady.</documentation>
+    </element>
+    <element identifier="id-s_uid" xsi:type="DataObject">
+      <name xml:lang="en">kube-system namespace UID</name>
+      <documentation xml:lang="en">Becomes cluster_uid.</documentation>
+    </element>
+    <element identifier="id-gw" xsi:type="ApplicationComponent">
+      <name xml:lang="en">swch-metrics-gateway :8000 (via Traefik :80 /swch-metrics)</name>
+    </element>
+    <element identifier="id-ep_over" xsi:type="ApplicationInterface">
+      <name xml:lang="en">GET /pods/overview</name>
+    </element>
+    <element identifier="id-ep_topo" xsi:type="ApplicationInterface">
+      <name xml:lang="en">GET /topology</name>
+    </element>
+    <element identifier="id-ep_health" xsi:type="ApplicationInterface">
+      <name xml:lang="en">GET /apiserver/health</name>
+    </element>
+    <element identifier="id-ep_events" xsi:type="ApplicationInterface">
+      <name xml:lang="en">GET /events</name>
+    </element>
+    <element identifier="id-grp_b" xsi:type="Grouping">
+      <name xml:lang="en">Host B · EMS sidecar swch-metrics-client (ns default) · 193.225.251.34</name>
+    </element>
+    <element identifier="id-side" xsi:type="ApplicationComponent">
+      <name xml:lang="en">swch-metrics-client · optimusdb_trust sink</name>
+      <documentation xml:lang="en">Code: src/swch_metrics/client/sinks/optimusdb_trust.py</documentation>
+    </element>
+    <element identifier="id-ev_poll" xsi:type="ApplicationEvent">
+      <name xml:lang="en">Poll tick: pods 60 s · nodes 2 min · control plane 30 s · events 60 s</name>
+      <documentation xml:lang="en">Collector intervals (defaults).</documentation>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-fn_coll" xsi:type="ApplicationFunction">
+      <name xml:lang="en">Collectors pod_overview · topology · apiserver_health · events</name>
+      <documentation xml:lang="en">Pull the gateway over HTTP :80 with X-API-Key and add the labels cluster, cluster_uid, swarm_id, gateway.</documentation>
+    </element>
+    <element identifier="id-fn_ingest" xsi:type="ApplicationFunction">
+      <name xml:lang="en">Ingest per poll  _ingest()</name>
+      <documentation xml:lang="en">1) up = 1 if value &gt;= 1. 2) hour = timestamp_ms // 3 600 000. 3) avail[hour] += [up, 1]. 4) pods: if counter &gt; last_counter: unstable[hour] += increase. 5) nodes / control plane: if last_up = 1 and up = 0: unstable[hour] += 1. 6) Warning events: warnings[hour] += 1, last_reasons keeps 5. 7) last_counter, last_up, last_seen, node, cluster_uid, swarm_id updated.</documentation>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink._ingest()</value></property>
+      </properties>
+    </element>
+    <element identifier="id-st" xsi:type="DataObject">
+      <name xml:lang="en">Subject state, one per cluster | kind | namespace | name  (memory)</name>
+      <documentation xml:lang="en">Held in memory by the sink and saved to /data/trust-state.json at every flush; loaded at start-up. The sidecar never reads history back from OptimusDB.</documentation>
+      <properties>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · _Subject (slots) / _load_state()</value></property>
+      </properties>
+    </element>
+    <element identifier="id-st_avail" xsi:type="DataObject">
+      <name xml:lang="en">avail { hour: [ok, total] }  → A1</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-st_unst" xsi:type="DataObject">
+      <name xml:lang="en">unstable { hour: count }  → A3</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-st_warn" xsi:type="DataObject">
+      <name xml:lang="en">warnings { hour: count }  → A3 evidence</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-st_last" xsi:type="DataObject">
+      <name xml:lang="en">last_counter · last_up · last_reasons[5]</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-st_time" xsi:type="DataObject">
+      <name xml:lang="en">first_seen · last_seen</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-node_b" xsi:type="Node">
+      <name xml:lang="en">Host B k3s · PVC swch-metrics-client-data mounted at /data</name>
+    </element>
+    <element identifier="id-art_state" xsi:type="Artifact">
+      <name xml:lang="en">/data/trust-state.json  (rewritten every 60 s)</name>
+      <properties>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · state_path option</value></property>
+      </properties>
+    </element>
+    <element identifier="id-ev_flush" xsi:type="ApplicationEvent">
+      <name xml:lang="en">Flush tick: every 60 s (flush_interval)</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-fn_eval" xsi:type="ApplicationFunction">
+      <name xml:lang="en">Evaluate  evaluate()</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink.evaluate()</value></property>
+      </properties>
+    </element>
+    <element identifier="id-f_prune" xsi:type="ApplicationFunction">
+      <name xml:lang="en">Prune: drop buckets ≥ 720 h old and subjects unseen 720 h</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink.evaluate() pruning</value></property>
+      </properties>
+    </element>
+    <element identifier="id-f_a1" xsi:type="ApplicationFunction">
+      <name xml:lang="en">A1 over 30 d (720 h): value = round(Σok / Σtotal, 6) · score = value · slo_met = value ≥ 0.995</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink.evaluate() A1 block</value></property>
+      </properties>
+    </element>
+    <element identifier="id-f_a3" xsi:type="ApplicationFunction">
+      <name xml:lang="en">A3 over 7 d (168 h): value = Σunstable · score = max(0, 1 − value / 3) · slo_met = value ≤ 2</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink.evaluate() A3 block</value></property>
+      </properties>
+    </element>
+    <element identifier="id-ev_hour" xsi:type="ApplicationEvent">
+      <name xml:lang="en">First flush of each UTC hour</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">once per hour</value></property>
+      </properties>
+    </element>
+    <element identifier="id-fn_hist" xsi:type="ApplicationFunction">
+      <name xml:lang="en">Hourly copy: _id + &#x27;:YYYYMMDDTHH&#x27;, latest_id</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">once per hour</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink.flush() history</value></property>
+      </properties>
+    </element>
+    <element identifier="id-fn_write" xsi:type="ApplicationFunction">
+      <name xml:lang="en">Write: crudput, batches of 50, then save trust-state.json</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+        <property propertyDefinitionRef="propid-1"><value xml:lang="en">src/swch_metrics/client/sinks/optimusdb_trust.py · OptimusDBTrustSink.flush() + _save_state()</value></property>
+      </properties>
+    </element>
+    <element identifier="id-odb" xsi:type="ApplicationComponent">
+      <name xml:lang="en">OptimusDB optimusdb1 (ns optimusddc) · dstype kbtrust</name>
+    </element>
+    <element identifier="id-odb_api" xsi:type="ApplicationInterface">
+      <name xml:lang="en">POST /optimusdb1/swarmkb/command  (crudput · crudget)</name>
+    </element>
+    <element identifier="id-d_te" xsi:type="DataObject">
+      <name xml:lang="en">trust_evidence  ·  _id trust:&lt;cluster&gt;:&lt;kind&gt;:&lt;name&gt;:&lt;A1|A3&gt;  ·  upsert every 60 s</name>
+    </element>
+    <element identifier="id-d_a1" xsi:type="DataObject">
+      <name xml:lang="en">Every 60 s from 30 d history (A1): value · score · slo_met · evidence.checks_ok · checks_total · hours_with_data · coverage</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-d_a3" xsi:type="DataObject">
+      <name xml:lang="en">Every 60 s from 7 d history (A3): value · score · slo_met · evidence.unplanned_events · warning_events</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-d_time" xsi:type="DataObject">
+      <name xml:lang="en">Time of flush: updated_at · window.end · window.start = max(first_seen, now − window)</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-d_poll" xsi:type="DataObject">
+      <name xml:lang="en">Latest poll: subject_name · namespace · node · cluster · cluster_uid · swarm_id · workload · restart_counter · recent_warning_reasons</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">per poll (latest value)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-d_fix" xsi:type="DataObject">
+      <name xml:lang="en">Fixed / configuration: type · attribute_id · attribute · role_in_tms · unit · slo.* · window.seconds · subject_kind · subject_did · producer</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">fixed / configuration</value></property>
+      </properties>
+    </element>
+    <element identifier="id-d_hist" xsi:type="DataObject">
+      <name xml:lang="en">trust_evidence_history · one copy per subject, attribute and hour (never overwritten)</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">once per hour</value></property>
+      </properties>
+    </element>
+    <element identifier="id-d_snap" xsi:type="DataObject">
+      <name xml:lang="en">monitoring_snapshot · monitoring.uptime = A1 · unplanned_restarts = A3 · attributes.A1 / A3 · last_seen</name>
+      <properties>
+        <property propertyDefinitionRef="propid-2"><value xml:lang="en">every 60 s from history (30 d / 7 d window)</value></property>
+      </properties>
+    </element>
+    <element identifier="id-req_a1" xsi:type="Requirement">
+      <name xml:lang="en">A1 Availability ≥ 99.5 % in 30 days  (Trust Attributes Catalogue)</name>
+    </element>
+    <element identifier="id-req_a3" xsi:type="Requirement">
+      <name xml:lang="en">A3 Operational stability ≤ 2 unplanned restarts in 7 days  (Catalogue)</name>
+    </element>
+    <element identifier="id-tms" xsi:type="ApplicationComponent">
+      <name xml:lang="en">TMS / optimusTrust · reads kbtrust (crudget)</name>
+    </element>
+  </elements>
+  <relationships>
+    <relationship identifier="id-r_gw_ep_over" source="id-gw" target="id-ep_over" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ep_over_coll" source="id-ep_over" target="id-fn_coll" xsi:type="Serving"></relationship>
+    <relationship identifier="id-r_ep_over_s_phase" source="id-ep_over" target="id-s_phase" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_ep_over_s_restart" source="id-ep_over" target="id-s_restart" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_gw_ep_topo" source="id-gw" target="id-ep_topo" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ep_topo_coll" source="id-ep_topo" target="id-fn_coll" xsi:type="Serving"></relationship>
+    <relationship identifier="id-r_ep_topo_s_ready" source="id-ep_topo" target="id-s_ready" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_ep_topo_s_uid" source="id-ep_topo" target="id-s_uid" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_gw_ep_health" source="id-gw" target="id-ep_health" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ep_health_coll" source="id-ep_health" target="id-fn_coll" xsi:type="Serving"></relationship>
+    <relationship identifier="id-r_ep_health_s_readyz" source="id-ep_health" target="id-s_readyz" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_gw_ep_events" source="id-gw" target="id-ep_events" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ep_events_coll" source="id-ep_events" target="id-fn_coll" xsi:type="Serving"></relationship>
+    <relationship identifier="id-r_ep_events_s_events" source="id-ep_events" target="id-s_events" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_side_fn_coll" source="id-side" target="id-fn_coll" xsi:type="Assignment"></relationship>
+    <relationship identifier="id-r_side_fn_ingest" source="id-side" target="id-fn_ingest" xsi:type="Assignment"></relationship>
+    <relationship identifier="id-r_side_fn_eval" source="id-side" target="id-fn_eval" xsi:type="Assignment"></relationship>
+    <relationship identifier="id-r_side_fn_hist" source="id-side" target="id-fn_hist" xsi:type="Assignment"></relationship>
+    <relationship identifier="id-r_side_fn_write" source="id-side" target="id-fn_write" xsi:type="Assignment"></relationship>
+    <relationship identifier="id-r_poll_coll" source="id-ev_poll" target="id-fn_coll" xsi:type="Triggering"></relationship>
+    <relationship identifier="id-r_coll_ing" source="id-fn_coll" target="id-fn_ingest" xsi:type="Flow"><name xml:lang="en">samples</name></relationship>
+    <relationship identifier="id-r_ing_st_avail" source="id-fn_ingest" target="id-st_avail" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_st_st_avail" source="id-st" target="id-st_avail" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ing_st_unst" source="id-fn_ingest" target="id-st_unst" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_st_st_unst" source="id-st" target="id-st_unst" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ing_st_warn" source="id-fn_ingest" target="id-st_warn" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_st_st_warn" source="id-st" target="id-st_warn" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ing_st_last" source="id-fn_ingest" target="id-st_last" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_st_st_last" source="id-st" target="id-st_last" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_ing_st_time" source="id-fn_ingest" target="id-st_time" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_st_st_time" source="id-st" target="id-st_time" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_art_st" source="id-art_state" target="id-st" xsi:type="Realization"></relationship>
+    <relationship identifier="id-r_node_art" source="id-node_b" target="id-art_state" xsi:type="Assignment"></relationship>
+    <relationship identifier="id-r_flush_eval" source="id-ev_flush" target="id-fn_eval" xsi:type="Triggering"></relationship>
+    <relationship identifier="id-r_eval_f_prune" source="id-fn_eval" target="id-f_prune" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_eval_f_a1" source="id-fn_eval" target="id-f_a1" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_eval_f_a3" source="id-fn_eval" target="id-f_a3" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_prune_st" source="id-f_prune" target="id-st" xsi:type="Access" accessType="ReadWrite"></relationship>
+    <relationship identifier="id-r_a1_avail" source="id-f_a1" target="id-st_avail" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_a1_time" source="id-f_a1" target="id-st_time" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_a3_unst" source="id-f_a3" target="id-st_unst" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_a3_warn" source="id-f_a3" target="id-st_warn" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_a3_last" source="id-f_a3" target="id-st_last" xsi:type="Access" accessType="Read"></relationship>
+    <relationship identifier="id-r_eval_hist" source="id-fn_eval" target="id-fn_hist" xsi:type="Flow"><name xml:lang="en">documents</name></relationship>
+    <relationship identifier="id-r_hour_hist" source="id-ev_hour" target="id-fn_hist" xsi:type="Triggering"></relationship>
+    <relationship identifier="id-r_eval_write" source="id-fn_eval" target="id-fn_write" xsi:type="Flow"><name xml:lang="en">documents</name></relationship>
+    <relationship identifier="id-r_hist_write" source="id-fn_hist" target="id-fn_write" xsi:type="Flow"><name xml:lang="en">hourly copies</name></relationship>
+    <relationship identifier="id-r_write_st" source="id-fn_write" target="id-st" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_side_st" source="id-side" target="id-st" xsi:type="Access" accessType="ReadWrite"></relationship>
+    <relationship identifier="id-r_write_odb" source="id-fn_write" target="id-odb_api" xsi:type="Flow"><name xml:lang="en">crudput kbtrust · HTTP :80</name></relationship>
+    <relationship identifier="id-r_odb_api" source="id-odb" target="id-odb_api" xsi:type="Composition"></relationship>
+    <relationship identifier="id-r_odb_d_te" source="id-odb" target="id-d_te" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_odb_d_hist" source="id-odb" target="id-d_hist" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_odb_d_snap" source="id-odb" target="id-d_snap" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_te_d_a1" source="id-d_te" target="id-d_a1" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_te_d_a3" source="id-d_te" target="id-d_a3" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_te_d_time" source="id-d_te" target="id-d_time" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_te_d_poll" source="id-d_te" target="id-d_poll" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_te_d_fix" source="id-d_te" target="id-d_fix" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_fa1_d" source="id-f_a1" target="id-d_a1" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_fa3_d" source="id-f_a3" target="id-d_a3" xsi:type="Access" accessType="Write"></relationship>
+    <relationship identifier="id-r_da1_req" source="id-d_a1" target="id-req_a1" xsi:type="Realization"></relationship>
+    <relationship identifier="id-r_da3_req" source="id-d_a3" target="id-req_a3" xsi:type="Realization"></relationship>
+    <relationship identifier="id-r_tms_api" source="id-odb_api" target="id-tms" xsi:type="Serving"><name xml:lang="en">crudget</name></relationship>
+    <relationship identifier="id-r_grp_a_gw" source="id-grp_a" target="id-gw" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_grp_a_odb" source="id-grp_a" target="id-odb" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_grp_b_side" source="id-grp_b" target="id-side" xsi:type="Aggregation"></relationship>
+    <relationship identifier="id-r_grp_b_node_b" source="id-grp_b" target="id-node_b" xsi:type="Aggregation"></relationship>
+  </relationships>
+  <organizations>
+    <item><label xml:lang="en">Motivation</label>
+      <item identifierRef="id-req_a1"/>
+      <item identifierRef="id-req_a3"/>
+    </item>
+    <item><label xml:lang="en">Business</label>
+    </item>
+    <item><label xml:lang="en">Application</label>
+      <item identifierRef="id-s_phase"/>
+      <item identifierRef="id-s_restart"/>
+      <item identifierRef="id-s_ready"/>
+      <item identifierRef="id-s_readyz"/>
+      <item identifierRef="id-s_events"/>
+      <item identifierRef="id-s_uid"/>
+      <item identifierRef="id-gw"/>
+      <item identifierRef="id-ep_over"/>
+      <item identifierRef="id-ep_topo"/>
+      <item identifierRef="id-ep_health"/>
+      <item identifierRef="id-ep_events"/>
+      <item identifierRef="id-side"/>
+      <item identifierRef="id-ev_poll"/>
+      <item identifierRef="id-fn_coll"/>
+      <item identifierRef="id-fn_ingest"/>
+      <item identifierRef="id-st"/>
+      <item identifierRef="id-st_avail"/>
+      <item identifierRef="id-st_unst"/>
+      <item identifierRef="id-st_warn"/>
+      <item identifierRef="id-st_last"/>
+      <item identifierRef="id-st_time"/>
+      <item identifierRef="id-ev_flush"/>
+      <item identifierRef="id-fn_eval"/>
+      <item identifierRef="id-f_prune"/>
+      <item identifierRef="id-f_a1"/>
+      <item identifierRef="id-f_a3"/>
+      <item identifierRef="id-ev_hour"/>
+      <item identifierRef="id-fn_hist"/>
+      <item identifierRef="id-fn_write"/>
+      <item identifierRef="id-odb"/>
+      <item identifierRef="id-odb_api"/>
+      <item identifierRef="id-d_te"/>
+      <item identifierRef="id-d_a1"/>
+      <item identifierRef="id-d_a3"/>
+      <item identifierRef="id-d_time"/>
+      <item identifierRef="id-d_poll"/>
+      <item identifierRef="id-d_fix"/>
+      <item identifierRef="id-d_hist"/>
+      <item identifierRef="id-d_snap"/>
+      <item identifierRef="id-tms"/>
+    </item>
+    <item><label xml:lang="en">Technology &amp; Physical</label>
+      <item identifierRef="id-node_b"/>
+      <item identifierRef="id-art_state"/>
+    </item>
+    <item><label xml:lang="en">Other</label>
+      <item identifierRef="id-grp_a"/>
+      <item identifierRef="id-grp_b"/>
+    </item>
+    <item><label xml:lang="en">Relations</label>
+      <item identifierRef="id-r_gw_ep_over"/>
+      <item identifierRef="id-r_ep_over_coll"/>
+      <item identifierRef="id-r_ep_over_s_phase"/>
+      <item identifierRef="id-r_ep_over_s_restart"/>
+      <item identifierRef="id-r_gw_ep_topo"/>
+      <item identifierRef="id-r_ep_topo_coll"/>
+      <item identifierRef="id-r_ep_topo_s_ready"/>
+      <item identifierRef="id-r_ep_topo_s_uid"/>
+      <item identifierRef="id-r_gw_ep_health"/>
+      <item identifierRef="id-r_ep_health_coll"/>
+      <item identifierRef="id-r_ep_health_s_readyz"/>
+      <item identifierRef="id-r_gw_ep_events"/>
+      <item identifierRef="id-r_ep_events_coll"/>
+      <item identifierRef="id-r_ep_events_s_events"/>
+      <item identifierRef="id-r_side_fn_coll"/>
+      <item identifierRef="id-r_side_fn_ingest"/>
+      <item identifierRef="id-r_side_fn_eval"/>
+      <item identifierRef="id-r_side_fn_hist"/>
+      <item identifierRef="id-r_side_fn_write"/>
+      <item identifierRef="id-r_poll_coll"/>
+      <item identifierRef="id-r_coll_ing"/>
+      <item identifierRef="id-r_ing_st_avail"/>
+      <item identifierRef="id-r_st_st_avail"/>
+      <item identifierRef="id-r_ing_st_unst"/>
+      <item identifierRef="id-r_st_st_unst"/>
+      <item identifierRef="id-r_ing_st_warn"/>
+      <item identifierRef="id-r_st_st_warn"/>
+      <item identifierRef="id-r_ing_st_last"/>
+      <item identifierRef="id-r_st_st_last"/>
+      <item identifierRef="id-r_ing_st_time"/>
+      <item identifierRef="id-r_st_st_time"/>
+      <item identifierRef="id-r_art_st"/>
+      <item identifierRef="id-r_node_art"/>
+      <item identifierRef="id-r_flush_eval"/>
+      <item identifierRef="id-r_eval_f_prune"/>
+      <item identifierRef="id-r_eval_f_a1"/>
+      <item identifierRef="id-r_eval_f_a3"/>
+      <item identifierRef="id-r_prune_st"/>
+      <item identifierRef="id-r_a1_avail"/>
+      <item identifierRef="id-r_a1_time"/>
+      <item identifierRef="id-r_a3_unst"/>
+      <item identifierRef="id-r_a3_warn"/>
+      <item identifierRef="id-r_a3_last"/>
+      <item identifierRef="id-r_eval_hist"/>
+      <item identifierRef="id-r_hour_hist"/>
+      <item identifierRef="id-r_eval_write"/>
+      <item identifierRef="id-r_hist_write"/>
+      <item identifierRef="id-r_write_st"/>
+      <item identifierRef="id-r_side_st"/>
+      <item identifierRef="id-r_write_odb"/>
+      <item identifierRef="id-r_odb_api"/>
+      <item identifierRef="id-r_odb_d_te"/>
+      <item identifierRef="id-r_odb_d_hist"/>
+      <item identifierRef="id-r_odb_d_snap"/>
+      <item identifierRef="id-r_te_d_a1"/>
+      <item identifierRef="id-r_te_d_a3"/>
+      <item identifierRef="id-r_te_d_time"/>
+      <item identifierRef="id-r_te_d_poll"/>
+      <item identifierRef="id-r_te_d_fix"/>
+      <item identifierRef="id-r_fa1_d"/>
+      <item identifierRef="id-r_fa3_d"/>
+      <item identifierRef="id-r_da1_req"/>
+      <item identifierRef="id-r_da3_req"/>
+      <item identifierRef="id-r_tms_api"/>
+      <item identifierRef="id-r_grp_a_gw"/>
+      <item identifierRef="id-r_grp_a_odb"/>
+      <item identifierRef="id-r_grp_b_side"/>
+      <item identifierRef="id-r_grp_b_node_b"/>
+    </item>
+    <item><label xml:lang="en">Views</label>
+      <item identifierRef="id-v3"/>
+    </item>
+  </organizations>
+  <propertyDefinitions>
+    <propertyDefinition identifier="propid-1" type="string"><name xml:lang="en">code</name></propertyDefinition>
+    <propertyDefinition identifier="propid-2" type="string"><name xml:lang="en">timing</name></propertyDefinition>
+  </propertyDefinitions>
+  <views>
+    <diagrams>
+      <view identifier="id-v3" xsi:type="Diagram">
+        <name xml:lang="en">3 · Trust evidence lifecycle: per poll → sidecar state (memory + PVC) → every 60 s → hourly → kbtrust</name>
+        <node identifier="id-v3-n-note_t" xsi:type="Label" x="30" y="15" w="3660" h="39"><label xml:lang="en">Where each kbtrust field is calculated and stored · k3s-metrics-gateway v0.3.1 · optimusdb_trust sink · the sidecar keeps its history only in memory + /data/trust-state.json (PVC); it never reads history from OptimusDB</label></node>
+        <node identifier="id-v3-n-note_l" xsi:type="Label" x="30" y="1658" w="3660" h="39"><label xml:lang="en">Colour = when the value changes:   blue = per poll (latest value)   ·   orange = every 60 s from history (30 d / 7 d window)   ·   purple = once per hour   ·   grey = fixed / configuration</label></node>
+        <node identifier="id-v3-n-grp_a" elementRef="id-grp_a" xsi:type="Element" x="30" y="75" w="840" h="1560"><style><fillColor r="255" g="255" b="255" a="0"/><lineColor r="22" g="45" b="115"/><font name="Segoe UI" size="15"><color r="22" g="45" b="115"/></font></style>
+          <node identifier="id-v3-n-s_phase" elementRef="id-s_phase" xsi:type="Element" x="60" y="165" w="345" h="84"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-s_restart" elementRef="id-s_restart" xsi:type="Element" x="60" y="279" w="345" h="111"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-s_ready" elementRef="id-s_ready" xsi:type="Element" x="60" y="450" w="345" h="84"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-s_uid" elementRef="id-s_uid" xsi:type="Element" x="60" y="558" w="345" h="84"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-s_readyz" elementRef="id-s_readyz" xsi:type="Element" x="60" y="705" w="345" h="84"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-s_events" elementRef="id-s_events" xsi:type="Element" x="60" y="855" w="345" h="111"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-gw" elementRef="id-gw" xsi:type="Element" x="435" y="135" w="405" h="855"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            <node identifier="id-v3-n-ep_over" elementRef="id-ep_over" xsi:type="Element" x="458" y="240" w="360" h="90"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-ep_topo" elementRef="id-ep_topo" xsi:type="Element" x="458" y="495" w="360" h="90"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-ep_health" elementRef="id-ep_health" xsi:type="Element" x="458" y="705" w="360" h="90"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-ep_events" elementRef="id-ep_events" xsi:type="Element" x="458" y="870" w="360" h="90"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+          </node>
+          <node identifier="id-v3-n-odb" elementRef="id-odb" xsi:type="Element" x="60" y="1050" w="780" h="555"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            <node identifier="id-v3-n-odb_api" elementRef="id-odb_api" xsi:type="Element" x="82" y="1140" w="735" h="84"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-tms" elementRef="id-tms" xsi:type="Element" x="82" y="1254" w="735" h="84"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-d_hist" elementRef="id-d_hist" xsi:type="Element" x="82" y="1368" w="360" h="195"><style><fillColor r="232" g="214" b="245"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-d_snap" elementRef="id-d_snap" xsi:type="Element" x="458" y="1368" w="360" h="195"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+          </node>
+        </node>
+        <node identifier="id-v3-n-grp_b" elementRef="id-grp_b" xsi:type="Element" x="930" y="75" w="1950" h="1560"><style><fillColor r="255" g="255" b="255" a="0"/><lineColor r="22" g="45" b="115"/><font name="Segoe UI" size="15"><color r="22" g="45" b="115"/></font></style>
+          <node identifier="id-v3-n-side" elementRef="id-side" xsi:type="Element" x="960" y="135" w="1890" h="855"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            <node identifier="id-v3-n-ev_poll" elementRef="id-ev_poll" xsi:type="Element" x="982" y="225" w="450" h="111"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-fn_coll" elementRef="id-fn_coll" xsi:type="Element" x="982" y="375" w="450" h="138"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-fn_ingest" elementRef="id-fn_ingest" xsi:type="Element" x="982" y="552" w="450" h="84"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-ev_flush" elementRef="id-ev_flush" xsi:type="Element" x="2010" y="225" w="405" h="84"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-fn_eval" elementRef="id-fn_eval" xsi:type="Element" x="2010" y="345" w="818" h="450"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              <node identifier="id-v3-n-f_prune" elementRef="id-f_prune" xsi:type="Element" x="2032" y="412" w="772" h="84"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+              <node identifier="id-v3-n-f_a1" elementRef="id-f_a1" xsi:type="Element" x="2032" y="518" w="772" h="111"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+              <node identifier="id-v3-n-f_a3" elementRef="id-f_a3" xsi:type="Element" x="2032" y="652" w="772" h="111"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+            </node>
+            <node identifier="id-v3-n-ev_hour" elementRef="id-ev_hour" xsi:type="Element" x="2460" y="225" w="368" h="84"><style><fillColor r="232" g="214" b="245"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-fn_write" elementRef="id-fn_write" xsi:type="Element" x="982" y="840" w="960" h="84"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-fn_hist" elementRef="id-fn_hist" xsi:type="Element" x="2010" y="840" w="818" h="84"><style><fillColor r="232" g="214" b="245"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+            <node identifier="id-v3-n-st" elementRef="id-st" xsi:type="Element" x="1485" y="225" w="480" h="570"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              <node identifier="id-v3-n-st_avail" elementRef="id-st_avail" xsi:type="Element" x="1508" y="315" w="435" h="84"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+              <node identifier="id-v3-n-st_unst" elementRef="id-st_unst" xsi:type="Element" x="1508" y="414" w="435" h="84"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+              <node identifier="id-v3-n-st_warn" elementRef="id-st_warn" xsi:type="Element" x="1508" y="513" w="435" h="84"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+              <node identifier="id-v3-n-st_last" elementRef="id-st_last" xsi:type="Element" x="1508" y="612" w="435" h="84"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+              <node identifier="id-v3-n-st_time" elementRef="id-st_time" xsi:type="Element" x="1508" y="711" w="435" h="66"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+              </node>
+            </node>
+          </node>
+          <node identifier="id-v3-n-node_b" elementRef="id-node_b" xsi:type="Element" x="960" y="1050" w="1890" h="195"><style><fillColor r="201" g="231" b="183"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            <node identifier="id-v3-n-art_state" elementRef="id-art_state" xsi:type="Element" x="1485" y="1125" w="480" h="90"><style><fillColor r="201" g="231" b="183"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+            </node>
+          </node>
+        </node>
+        <node identifier="id-v3-n-d_te" elementRef="id-d_te" xsi:type="Element" x="930" y="1305" w="1950" h="330"><style><fillColor r="181" g="255" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          <node identifier="id-v3-n-d_a1" elementRef="id-d_a1" xsi:type="Element" x="952" y="1380" w="465" h="225"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-d_a3" elementRef="id-d_a3" xsi:type="Element" x="1440" y="1380" w="375" h="225"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-d_time" elementRef="id-d_time" xsi:type="Element" x="1838" y="1380" w="315" h="225"><style><fillColor r="252" g="222" b="186"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-d_poll" elementRef="id-d_poll" xsi:type="Element" x="2175" y="1380" w="330" h="225"><style><fillColor r="214" g="232" b="250"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+          <node identifier="id-v3-n-d_fix" elementRef="id-d_fix" xsi:type="Element" x="2528" y="1380" w="330" h="225"><style><fillColor r="232" g="232" b="232"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+          </node>
+        </node>
+        <node identifier="id-v3-n-req_a1" elementRef="id-req_a1" xsi:type="Element" x="2940" y="1380" w="375" h="111"><style><fillColor r="204" g="204" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+        </node>
+        <node identifier="id-v3-n-req_a3" elementRef="id-req_a3" xsi:type="Element" x="2940" y="1515" w="375" h="111"><style><fillColor r="204" g="204" b="255"/><lineColor r="92" g="92" b="92"/><font name="Segoe UI" size="14"><color r="0" g="0" b="0"/></font></style>
+        </node>
+        <connection identifier="id-v3-c-r_ep_over_s_phase" relationshipRef="id-r_ep_over_s_phase" xsi:type="Relationship" source="id-v3-n-ep_over" target="id-v3-n-s_phase"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ep_over_s_restart" relationshipRef="id-r_ep_over_s_restart" xsi:type="Relationship" source="id-v3-n-ep_over" target="id-v3-n-s_restart"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ep_topo_s_ready" relationshipRef="id-r_ep_topo_s_ready" xsi:type="Relationship" source="id-v3-n-ep_topo" target="id-v3-n-s_ready"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ep_topo_s_uid" relationshipRef="id-r_ep_topo_s_uid" xsi:type="Relationship" source="id-v3-n-ep_topo" target="id-v3-n-s_uid"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ep_health_s_readyz" relationshipRef="id-r_ep_health_s_readyz" xsi:type="Relationship" source="id-v3-n-ep_health" target="id-v3-n-s_readyz"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ep_events_s_events" relationshipRef="id-r_ep_events_s_events" xsi:type="Relationship" source="id-v3-n-ep_events" target="id-v3-n-s_events"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ep_over_coll" relationshipRef="id-r_ep_over_coll" xsi:type="Relationship" source="id-v3-n-ep_over" target="id-v3-n-fn_coll"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="900" y="285"/><bendpoint x="900" y="444"/></connection>
+        <connection identifier="id-v3-c-r_ep_topo_coll" relationshipRef="id-r_ep_topo_coll" xsi:type="Relationship" source="id-v3-n-ep_topo" target="id-v3-n-fn_coll"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="915" y="540"/><bendpoint x="915" y="465"/></connection>
+        <connection identifier="id-v3-c-r_ep_health_coll" relationshipRef="id-r_ep_health_coll" xsi:type="Relationship" source="id-v3-n-ep_health" target="id-v3-n-fn_coll"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="930" y="750"/><bendpoint x="930" y="495"/></connection>
+        <connection identifier="id-v3-c-r_ep_events_coll" relationshipRef="id-r_ep_events_coll" xsi:type="Relationship" source="id-v3-n-ep_events" target="id-v3-n-fn_coll"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="945" y="915"/><bendpoint x="945" y="504"/></connection>
+        <connection identifier="id-v3-c-r_poll_coll" relationshipRef="id-r_poll_coll" xsi:type="Relationship" source="id-v3-n-ev_poll" target="id-v3-n-fn_coll"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_coll_ing" relationshipRef="id-r_coll_ing" xsi:type="Relationship" source="id-v3-n-fn_coll" target="id-v3-n-fn_ingest"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_ing_st_avail" relationshipRef="id-r_ing_st_avail" xsi:type="Relationship" source="id-v3-n-fn_ingest" target="id-v3-n-st_avail"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1458" y="594"/><bendpoint x="1458" y="357"/></connection>
+        <connection identifier="id-v3-c-r_ing_st_unst" relationshipRef="id-r_ing_st_unst" xsi:type="Relationship" source="id-v3-n-fn_ingest" target="id-v3-n-st_unst"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1462" y="594"/><bendpoint x="1462" y="456"/></connection>
+        <connection identifier="id-v3-c-r_ing_st_warn" relationshipRef="id-r_ing_st_warn" xsi:type="Relationship" source="id-v3-n-fn_ingest" target="id-v3-n-st_warn"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1467" y="600"/><bendpoint x="1467" y="555"/></connection>
+        <connection identifier="id-v3-c-r_ing_st_last" relationshipRef="id-r_ing_st_last" xsi:type="Relationship" source="id-v3-n-fn_ingest" target="id-v3-n-st_last"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1467" y="618"/><bendpoint x="1467" y="654"/></connection>
+        <connection identifier="id-v3-c-r_ing_st_time" relationshipRef="id-r_ing_st_time" xsi:type="Relationship" source="id-v3-n-fn_ingest" target="id-v3-n-st_time"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1458" y="627"/><bendpoint x="1458" y="744"/></connection>
+        <connection identifier="id-v3-c-r_flush_eval" relationshipRef="id-r_flush_eval" xsi:type="Relationship" source="id-v3-n-ev_flush" target="id-v3-n-fn_eval"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_hour_hist" relationshipRef="id-r_hour_hist" xsi:type="Relationship" source="id-v3-n-ev_hour" target="id-v3-n-fn_hist"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="2872" y="267"/><bendpoint x="2872" y="882"/></connection>
+        <connection identifier="id-v3-c-r_a1_avail" relationshipRef="id-r_a1_avail" xsi:type="Relationship" source="id-v3-n-f_a1" target="id-v3-n-st_avail"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_a1_time" relationshipRef="id-r_a1_time" xsi:type="Relationship" source="id-v3-n-f_a1" target="id-v3-n-st_time"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1988" y="600"/><bendpoint x="1988" y="744"/></connection>
+        <connection identifier="id-v3-c-r_a3_unst" relationshipRef="id-r_a3_unst" xsi:type="Relationship" source="id-v3-n-f_a3" target="id-v3-n-st_unst"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1992" y="682"/><bendpoint x="1992" y="456"/></connection>
+        <connection identifier="id-v3-c-r_a3_warn" relationshipRef="id-r_a3_warn" xsi:type="Relationship" source="id-v3-n-f_a3" target="id-v3-n-st_warn"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1996" y="698"/><bendpoint x="1996" y="555"/></connection>
+        <connection identifier="id-v3-c-r_a3_last" relationshipRef="id-r_a3_last" xsi:type="Relationship" source="id-v3-n-f_a3" target="id-v3-n-st_last"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_prune_st" relationshipRef="id-r_prune_st" xsi:type="Relationship" source="id-v3-n-f_prune" target="id-v3-n-st"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1980" y="454"/><bendpoint x="1980" y="248"/></connection>
+        <connection identifier="id-v3-c-r_eval_hist" relationshipRef="id-r_eval_hist" xsi:type="Relationship" source="id-v3-n-fn_eval" target="id-v3-n-fn_hist"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_eval_write" relationshipRef="id-r_eval_write" xsi:type="Relationship" source="id-v3-n-fn_eval" target="id-v3-n-fn_write"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="2040" y="818"/><bendpoint x="1462" y="818"/></connection>
+        <connection identifier="id-v3-c-r_hist_write" relationshipRef="id-r_hist_write" xsi:type="Relationship" source="id-v3-n-fn_hist" target="id-v3-n-fn_write"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_write_st" relationshipRef="id-r_write_st" xsi:type="Relationship" source="id-v3-n-fn_write" target="id-v3-n-st"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1725" y="840"/><bendpoint x="1725" y="796"/></connection>
+        <connection identifier="id-v3-c-r_art_st" relationshipRef="id-r_art_st" xsi:type="Relationship" source="id-v3-n-art_state" target="id-v3-n-st"><style><lineColor r="64" g="64" b="64"/></style></connection>
+        <connection identifier="id-v3-c-r_write_odb" relationshipRef="id-r_write_odb" xsi:type="Relationship" source="id-v3-n-fn_write" target="id-v3-n-odb_api"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1012" y="960"/><bendpoint x="1012" y="1035"/><bendpoint x="885" y="1035"/><bendpoint x="885" y="1182"/></connection>
+        <connection identifier="id-v3-c-r_fa1_d" relationshipRef="id-r_fa1_d" xsi:type="Relationship" source="id-v3-n-f_a1" target="id-v3-n-d_a1"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="2910" y="573"/><bendpoint x="2910" y="1290"/><bendpoint x="1185" y="1290"/></connection>
+        <connection identifier="id-v3-c-r_fa3_d" relationshipRef="id-r_fa3_d" xsi:type="Relationship" source="id-v3-n-f_a3" target="id-v3-n-d_a3"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="2925" y="708"/><bendpoint x="2925" y="1298"/><bendpoint x="1628" y="1298"/></connection>
+        <connection identifier="id-v3-c-r_da1_req" relationshipRef="id-r_da1_req" xsi:type="Relationship" source="id-v3-n-d_a1" target="id-v3-n-req_a1"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1185" y="1620"/><bendpoint x="2902" y="1620"/><bendpoint x="2902" y="1436"/></connection>
+        <connection identifier="id-v3-c-r_da3_req" relationshipRef="id-r_da3_req" xsi:type="Relationship" source="id-v3-n-d_a3" target="id-v3-n-req_a3"><style><lineColor r="64" g="64" b="64"/></style><bendpoint x="1628" y="1612"/><bendpoint x="2918" y="1612"/><bendpoint x="2918" y="1570"/></connection>
+        <connection identifier="id-v3-c-r_tms_api" relationshipRef="id-r_tms_api" xsi:type="Relationship" source="id-v3-n-odb_api" target="id-v3-n-tms"><style><lineColor r="64" g="64" b="64"/></style></connection>
+      </view>
+    </diagrams>
+  </views>
+</model>

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `docs/archimate/Swarmchestrate_Trust-Lifecycle.xml` + view 3: where every kbtrust field is calculated and stored.
 - `kbtrust-query.sh`: nested paths (`subject.kind=pod`) and `--criteria '<json>'` with operators;
   `deploy/onboard/kbtrust-filter-test.sh`; `docs/query-kbtrust.md` corrected: OptimusDB `crudget` filters nested
   fields and supports `$lt $lte $gt $gte $ne $in $regex $exists $contains $all $or $and`.

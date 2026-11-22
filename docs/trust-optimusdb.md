@@ -303,3 +303,9 @@ Exchange Format model (60 elements, 109 relationships, 2 views). Import it in Ar
 ![End-to-end](archimate/view1_end-to-end.png)
 
 ![A1 / A3 derivation](archimate/view2_A1-A3-derivation.png)
+
+**Trust evidence lifecycle** (where every field is calculated and stored: per poll → sidecar state in memory and
+`/data/trust-state.json` → every 60 s → hourly copy → kbtrust; colour = when the value changes). Model:
+[`archimate/Swarmchestrate_Trust-Lifecycle.xml`](archimate/Swarmchestrate_Trust-Lifecycle.xml).
+
+![Trust evidence lifecycle](archimate/view3_trust-lifecycle.png)
