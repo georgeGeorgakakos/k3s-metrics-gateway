@@ -17,7 +17,7 @@ from swch_metrics.client.model import Sample
 from swch_metrics.client.server import create_app
 from swch_metrics.client.sinks import build_sink
 from swch_metrics.gateway import registrar as R
-from tests.test_client import handler
+from test_client import handler
 
 TOKEN = "reg-token-123"
 CLUSTERS = {"gw-a.test": ("epm-server", "uid-a"), "gw-b.test": ("edge-07", "uid-b"), "gw-c.test": ("edge-08", "uid-c")}

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Fix CI: `tests/test_multicluster.py` and `tests/test_trust.py` imported `tests.test_client`, which only works with
+  `python -m pytest`; CI runs `pytest` (failing since 0.3.0). They now import `test_client`.
 - `docs/metrics-raw-and-calculated.md`: how to read every metric raw (k3s), through the gateway and in the UI, and
   every calculation with its formula (gateway, sidecar collectors, trust).
 

@@ -184,7 +184,7 @@ def test_engine_to_trust_api(tmp_path, monkeypatch):
 
     from swch_metrics.client.gateway import GatewayClient
     from swch_metrics.client.server import create_app
-    from tests.test_client import handler
+    from test_client import handler
 
     monkeypatch.setattr(GatewayClient, "transport", httpx.MockTransport(handler))
     raw = copy.deepcopy(C.DEFAULT_CONFIG)
