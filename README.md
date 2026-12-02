@@ -38,6 +38,7 @@ When Swarmchestrate deploys a k3s cluster, this repository adds three pieces to 
 | **Metrics Gateway** (`swch-gateway`) | `Deployment swch-metrics-gateway` in `swarm-system` | One REST API over all of the cluster's metrics sources: metrics-server, kubelet summary, cAdvisor, probes, core API, API server, custom/external metrics and optional Prometheus. |
 | **Topology publisher** (inside the gateway) | ConfigMap `swch-metrics-topology` | Tells EMS what the cluster looks like (swarm/cluster ID, nodes, zones, clouds, capacity) and where each metric can be fetched (endpoint catalog with availability). |
 | **Metrics Client** (`swch-metrics-client`) | **Sidecar container in the EMS pod** (`emsserver-ems-server`) | Modular collectors, each polling on its own interval. They publish to the EMS broker over STOMP (`localhost:61610`) and can be configured from a Swarmchestrate-branded web UI. |
+| **Energy exporters** (optional, [`energy/`](energy/README.md)) | DaemonSets in `swch-energy`, chosen per node by hardware | Native power and energy of every node, unchanged: RAPL joules, Raspberry Pi 5 PMIC and Jetson INA3221 rails, BMC and GPU watts, smart plugs. Served by the gateway at `/energy/*`; estimates for VMs and Raspberry Pi 4 only on request. |
 
 The gateway is shipped as a **k3s auto-deploy manifest**, so it fits the existing
 [`cluster-builder`](https://github.com/Swarmchestrate/cluster-builder) flow. `deploy_manifests()` copies it to
@@ -46,6 +47,8 @@ EMS is still deployed by [`swchmonclient`](https://github.com/Swarmchestrate/mon
 The gateway detects the EMS Deployment and attaches the sidecar automatically.
 
 **👉 Deploying on the Swarmchestrate test bed? Start with [deploy/README.md](deploy/README.md): which file goes on which host, and the command to run.**
+
+**👉 Energy metrics (edge, bare metal, GPU, cloud): [energy/README.md](energy/README.md): what each node type reports, deployment, and the commands to read the values on a host, through the gateway and in the UI.**
 
 **👉 [Try the UI with simulated data](https://georgegeorgakakos.github.io/k3s-metrics-gateway/demo/)** (runs entirely in the browser)
 
@@ -433,6 +436,7 @@ Interactive OpenAPI docs are served at `/docs`. All endpoints except `/health` n
 | apiserver | `/apiserver/metrics`, `/apiserver/health` |
 | adapters | `/custom-metrics/{path}`, `/external-metrics/{path}` |
 | prometheus | `/prometheus/query`, `/prometheus/query_range`, `/prometheus/targets`, `/prometheus/pods/{preset}` |
+| energy | `/energy/sources`, `/energy/metrics`, `/energy/plugs`, `/energy/estimates` (see [energy/README.md](energy/README.md)) |
 | topology | `/topology`, `/endpoints`, `/capabilities`, `/status` |
 | registration | `GET /registration` (status of the self-registration with EMS), `POST /registration` (register now) |
 | sidecar | `GET/PUT /client-config/{namespace}` |
@@ -546,6 +550,7 @@ Step-by-step guide with diagrams and the end-to-end test (UI → EMS → Optimus
 | [docs/multi-cluster.md](docs/multi-cluster.md) | One EMS sidecar for many k3s clusters; automatic gateway registration and onboarding of new hosts |
 | [docs/trust-optimusdb.md](docs/trust-optimusdb.md) | Trust evidence (A1 Availability, A3 Operational stability) persisted in OptimusDB `kbtrust` |
 | [docs/query-kbtrust.md](docs/query-kbtrust.md) | Reading the trust records back from OptimusDB `kbtrust`: filters, `curl` queries, `kbtrust-query.sh` |
+| [energy/README.md](energy/README.md) | **Energy:** native readings per node type (RAPL, PMIC, INA3221, BMC, GPU, smart plugs), optional estimates, manifests, gateway API, commands on a host / through the gateway / from the UI |
 | [docs/archimate/](docs/archimate/) | ArchiMate 3.1 models (Open Exchange XML for Archi): end-to-end, A1/A3 derivation, trust evidence lifecycle; views as SVG / PNG |
 | [docs/Swarmchestrate_k3s-Metrics-Gateway_E2E-Guide_ICCS_14112026.pptx](docs/Swarmchestrate_k3s-Metrics-Gateway_E2E-Guide_ICCS_14112026.pptx) | End-to-end guide: flow, new deployment, metric list, test commands, UI guide |
 

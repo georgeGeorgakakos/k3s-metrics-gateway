@@ -89,6 +89,21 @@ collectors:
     type: topology
     interval: 2m
     params: {publish_document: true}
+  # Energy (energy/README.md). layer: native = values as the hardware reports them,
+  # plugs = smart plugs, estimates = derived layer (needs ENERGY_DERIVED=true on the gateway)
+  - id: energy-native
+    type: energy
+    interval: 30s
+    params: {layer: native}                 # optional: node: <name>, metric: node_rapl_
+  - id: energy-plugs
+    type: energy
+    interval: 30s
+    params: {layer: plugs}
+  - id: energy-estimates
+    type: energy
+    enabled: false
+    interval: 60s
+    params: {layer: estimates}
   - id: p95-latency
     type: prometheus
     enabled: false                          # needs PROMETHEUS_URL on the gateway

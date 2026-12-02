@@ -47,6 +47,39 @@
    "outputs": []
   },
   {
+   "type": "energy",
+   "title": "Energy (native readings)",
+   "description": "Power and energy of every node exactly as the hardware reports it, from the gateway's /energy endpoints: RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU watts (native), smart plugs (plugs) or estimates for nodes without a native source (estimates, derived layer). Metric names and units are kept; labels add node, exporter, unit and quality (measured | estimated).",
+   "endpoint": "/energy/metrics",
+   "default_interval": "30s",
+   "params": {
+    "layer": {
+     "type": "string",
+     "default": "native",
+     "description": "Which readings: native, plugs or estimates",
+     "required": false,
+     "enum": [
+      "native",
+      "plugs",
+      "estimates"
+     ]
+    },
+    "node": {
+     "type": "string",
+     "default": null,
+     "description": "Only this node (empty = all nodes)",
+     "required": false
+    },
+    "metric": {
+     "type": "string",
+     "default": null,
+     "description": "Only metric names starting with this prefix, e.g. node_rapl_",
+     "required": false
+    }
+   },
+   "outputs": []
+  },
+  {
    "type": "events",
    "title": "Kubernetes events",
    "description": "New cluster events since the last poll (e.g. OOMKilled, BackOff, FailedScheduling). Value = event count.",
@@ -707,6 +740,31 @@
     "id": "control-plane",
     "type": "apiserver_health",
     "interval": "30s"
+   },
+   {
+    "id": "energy-native",
+    "type": "energy",
+    "interval": "30s",
+    "params": {
+     "layer": "native"
+    }
+   },
+   {
+    "id": "energy-plugs",
+    "type": "energy",
+    "interval": "30s",
+    "params": {
+     "layer": "plugs"
+    }
+   },
+   {
+    "id": "energy-estimates",
+    "type": "energy",
+    "interval": "60s",
+    "enabled": false,
+    "params": {
+     "layer": "estimates"
+    }
    }
   ]
  },
@@ -802,7 +860,14 @@
     "metrics": {
      "kubelet_summary": "/nodes/swch-master-aws/summary",
      "cadvisor": "/nodes/swch-master-aws/cadvisor",
-     "probes": "/nodes/swch-master-aws/probes"
+     "probes": "/nodes/swch-master-aws/probes",
+     "energy": "/energy/metrics?node=swch-master-aws"
+    },
+    "energy": {
+     "power_source": null,
+     "board": null,
+     "gpu": null,
+     "bmc": null
     }
    },
    {
@@ -847,7 +912,14 @@
     "metrics": {
      "kubelet_summary": "/nodes/swch-worker-openstack/summary",
      "cadvisor": "/nodes/swch-worker-openstack/cadvisor",
-     "probes": "/nodes/swch-worker-openstack/probes"
+     "probes": "/nodes/swch-worker-openstack/probes",
+     "energy": "/energy/metrics?node=swch-worker-openstack"
+    },
+    "energy": {
+     "power_source": null,
+     "board": null,
+     "gpu": null,
+     "bmc": null
     }
    },
    {
@@ -892,7 +964,14 @@
     "metrics": {
      "kubelet_summary": "/nodes/swch-worker-edge/summary",
      "cadvisor": "/nodes/swch-worker-edge/cadvisor",
-     "probes": "/nodes/swch-worker-edge/probes"
+     "probes": "/nodes/swch-worker-edge/probes",
+     "energy": "/energy/metrics?node=swch-worker-edge"
+    },
+    "energy": {
+     "power_source": null,
+     "board": null,
+     "gpu": null,
+     "bmc": null
     }
    }
   ],
@@ -1066,6 +1145,38 @@
     "available": false
    },
    {
+    "id": "energy_sources",
+    "path": "/energy/sources",
+    "source": "core",
+    "description": "Per node: detected power source and running energy exporters",
+    "url": "http://swch-metrics-gateway.swarm-system.svc.cluster.local:8000/energy/sources",
+    "available": true
+   },
+   {
+    "id": "energy_metrics",
+    "path": "/energy/metrics",
+    "source": "energy",
+    "description": "Native energy readings, unchanged (RAPL joules, rail V/A, BMC and GPU watts)",
+    "url": "http://swch-metrics-gateway.swarm-system.svc.cluster.local:8000/energy/metrics",
+    "available": false
+   },
+   {
+    "id": "energy_plugs",
+    "path": "/energy/plugs",
+    "source": "core",
+    "description": "Smart-plug watts and energy totals, as the devices report them",
+    "url": "http://swch-metrics-gateway.swarm-system.svc.cluster.local:8000/energy/plugs",
+    "available": true
+   },
+   {
+    "id": "energy_estimates",
+    "path": "/energy/estimates",
+    "source": "energy_derived",
+    "description": "Derived estimates for nodes without a native source (ENERGY_DERIVED=true)",
+    "url": "http://swch-metrics-gateway.swarm-system.svc.cluster.local:8000/energy/estimates",
+    "available": false
+   },
+   {
     "id": "topology",
     "path": "/topology",
     "source": "core",
@@ -1082,7 +1193,7 @@
     "available": true
    }
   ],
-  "hash": "d8f85bd563a659da",
+  "hash": "cae77e73b1b307c1",
   "updated_at": "2026-01-01T00:00:00+00:00"
  },
  "clusters": [
@@ -1172,7 +1283,14 @@
      "metrics": {
       "kubelet_summary": "/nodes/swch-master-aws/summary",
       "cadvisor": "/nodes/swch-master-aws/cadvisor",
-      "probes": "/nodes/swch-master-aws/probes"
+      "probes": "/nodes/swch-master-aws/probes",
+      "energy": "/energy/metrics?node=swch-master-aws"
+     },
+     "energy": {
+      "power_source": null,
+      "board": null,
+      "gpu": null,
+      "bmc": null
      }
     },
     {
@@ -1217,7 +1335,14 @@
      "metrics": {
       "kubelet_summary": "/nodes/swch-worker-openstack/summary",
       "cadvisor": "/nodes/swch-worker-openstack/cadvisor",
-      "probes": "/nodes/swch-worker-openstack/probes"
+      "probes": "/nodes/swch-worker-openstack/probes",
+      "energy": "/energy/metrics?node=swch-worker-openstack"
+     },
+     "energy": {
+      "power_source": null,
+      "board": null,
+      "gpu": null,
+      "bmc": null
      }
     }
    ],
@@ -1294,7 +1419,14 @@
      "metrics": {
       "kubelet_summary": "/nodes/swch-worker-openstack/summary",
       "cadvisor": "/nodes/swch-worker-openstack/cadvisor",
-      "probes": "/nodes/swch-worker-openstack/probes"
+      "probes": "/nodes/swch-worker-openstack/probes",
+      "energy": "/energy/metrics?node=swch-worker-openstack"
+     },
+     "energy": {
+      "power_source": null,
+      "board": null,
+      "gpu": null,
+      "bmc": null
      }
     }
    ],

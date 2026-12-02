@@ -23,6 +23,9 @@ Environment:
   REGISTER_TOKEN        shared registration token
   PUBLIC_URL            gateway URL as reachable from the EMS host (default GATEWAY_URL)
   REGISTER_INTERVAL     seconds between registration heartbeats (default 300)
+  ENERGY_NAMESPACE      namespace of the energy exporters (default swch-energy, see energy/)
+  ENERGY_DERIVED        enable /energy/estimates for nodes without a native source (default false)
+  ENERGY_PLUGS_CONFIGMAP  ConfigMap listing smart plugs (default swch-energy-plugs)
 """
 from __future__ import annotations
 
@@ -40,6 +43,7 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from .. import __version__
 from . import attacher as _attacher
+from . import energy as _energy
 from . import registrar as _registrar
 from . import topology as _topology
 from .k8s import TIMEOUT, k8s, own_namespace
@@ -218,6 +222,11 @@ def capabilities():
             res["prometheus"] = f"unavailable ({type(e).__name__})"
     else:
         res["prometheus"] = "not configured (set PROMETHEUS_URL)"
+    try:
+        n_exp = len(_energy.exporter_pods(k8s()))
+        res["energy exporters"] = True if n_exp else f"none running in namespace {_energy.ENERGY_NAMESPACE}"
+    except Exception as e:  # noqa: BLE001
+        res["energy exporters"] = f"unavailable ({getattr(e, 'status_code', type(e).__name__)})"
     return res
 
 
@@ -550,6 +559,60 @@ def prom_preset(preset: str, namespace: Optional[str] = None,
     if start and end:
         return {"query": q, **prom_query_range(q, start, end, step)}
     return {"query": q, **prom_query(q, None)}
+
+
+# --------------------------------------------------------------------------- #
+# Energy (native readings passed through; estimates only on request)           #
+# --------------------------------------------------------------------------- #
+_efmt = Query("json", pattern="^(json|prometheus)$",
+              description="json = samples with node/exporter/unit/quality; prometheus = text exposition")
+
+
+@app.get("/energy/sources", tags=["energy"],
+         summary="Per node: detected power source (rapl, pmic, hwmon, bmc, gpu) and running energy exporters")
+def energy_sources():
+    return _energy.node_sources(k8s())
+
+
+@app.get("/energy/metrics", tags=["energy"],
+         summary="Native energy readings, unchanged: RAPL joules, rail volts/amps, BMC and GPU watts")
+def energy_metrics(node: Optional[str] = None, exporter: Optional[str] = None,
+                   metric: Optional[str] = Query(None, description="name prefix, e.g. node_rapl_"),
+                   format: str = _efmt):
+    res = _energy.collect(k8s(), _energy.NATIVE_PREFIXES, "measured", node, exporter, metric)
+    if format == "prometheus":
+        return PlainTextResponse(_energy.to_exposition(res["samples"]))
+    return res
+
+
+@app.get("/energy/plugs", tags=["energy"],
+         summary="Smart plugs (Shelly Gen1/Gen2, Tasmota): watts and energy at the wall, as the device reports them")
+def energy_plugs(format: str = _efmt):
+    res = _energy.read_plugs(k8s())
+    if format == "prometheus":
+        return PlainTextResponse(_energy.to_exposition(res["samples"]))
+    return res
+
+
+@app.get("/energy/estimates", tags=["energy"],
+         summary="DERIVED layer: estimates for nodes without a native source (needs ENERGY_DERIVED=true)")
+def energy_estimates(format: str = _efmt):
+    if not _energy.derived_enabled():
+        raise HTTPException(409, "derived energy layer disabled: set ENERGY_DERIVED=true on the gateway")
+    try:
+        usage = nodes_usage(False)
+    except HTTPException:
+        usage = []
+    cap = {}
+    for n in k8s().get("/api/v1/nodes")["items"]:
+        c = n.get("status", {}).get("capacity", {})
+        cpu = cpu_m(c.get("cpu"))
+        cap[n["metadata"]["name"]] = {"vcpus": cpu / 1000 if cpu else None,
+                                      "memory_gb": round(mem_b(c.get("memory")) / 1e9, 3) if c.get("memory") else None}
+    res = _energy.estimates(k8s(), usage, cap)
+    if format == "prometheus":
+        return PlainTextResponse(_energy.to_exposition(res["samples"]))
+    return res
 
 
 # --------------------------------------------------------------------------- #

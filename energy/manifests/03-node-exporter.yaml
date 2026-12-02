@@ -1,0 +1,63 @@
+# node_exporter on EVERY node, energy collectors only:
+#   rapl     -> node_rapl_*_joules_total      RAPL energy counters in joules (Intel / AMD)
+#   hwmon    -> node_hwmon_in_volts / _curr_amps / _power_*   rail volts, amps, power sensors
+#   textfile -> files written by the energy-probe (02) and the Pi 5 PMIC reader (04)
+# On nodes without RAPL or hwmon power sensors these collectors simply return nothing.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/name: node-exporter
+    app.kubernetes.io/part-of: swarmchestrate
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: node-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: node-exporter
+        app.kubernetes.io/part-of: swarmchestrate
+        swarmchestrate.eu/energy-exporter: "true"
+      annotations:
+        swarmchestrate.eu/energy-port: "9100"
+        swarmchestrate.eu/energy-path: /metrics
+    spec:
+      automountServiceAccountToken: false
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: node-exporter
+          image: quay.io/prometheus/node-exporter:v1.11.0
+          args:
+            - --path.sysfs=/host/sys
+            - --collector.disable-defaults
+            - --collector.rapl
+            - --collector.hwmon
+            - --collector.textfile
+            - --collector.textfile.directory=/textfile
+            - --web.listen-address=:9100
+          ports:
+            - {name: metrics, containerPort: 9100, protocol: TCP}
+          securityContext:
+            runAsUser: 0          # energy_uj under /sys/class/powercap is readable by root only
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 30
+          volumeMounts:
+            - {name: sys, mountPath: /host/sys, readOnly: true}
+            - {name: textfile, mountPath: /textfile, readOnly: true}
+      volumes:
+        - name: sys
+          hostPath: {path: /sys, type: Directory}
+        - name: textfile
+          hostPath: {path: /var/lib/swch-energy/textfile, type: DirectoryOrCreate}

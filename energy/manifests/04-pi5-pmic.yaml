@@ -1,0 +1,90 @@
+# Raspberry Pi 5 only: the PMIC's own rail readings, unchanged.
+# Runs the host's vcgencmd (Raspberry Pi OS) through chroot and rewrites each line
+#   VDD_CORE_A current(7)=1.95000000A      ->  pi_pmic_rail_amps{rail="VDD_CORE"} 1.95000000
+#   VDD_CORE_V volt(15)=0.72000000V        ->  pi_pmic_rail_volts{rail="VDD_CORE"} 0.72000000
+# No arithmetic: the value is copied as printed, only the unit letter is moved into the name.
+# privileged: true is needed for /dev/vcio; the pod has no ingress and mounts the host root read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pi5-pmic-script
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+data:
+  pmic.sh: |
+    #!/bin/sh
+    set -eu
+    OUT="${OUT:-/textfile/pi5_pmic.prom}"
+    INTERVAL="${INTERVAL:-5}"
+    VCGENCMD="${VCGENCMD:-chroot /host /usr/bin/vcgencmd}"
+    while true; do
+      tmp="$OUT.tmp"
+      if $VCGENCMD pmic_read_adc | awk '
+          BEGIN { n = 0 }
+          /current\(/ { split($2, a, "="); v = a[2]; sub(/A$/, "", v); r = $1; sub(/_A$/, "", r); amps[r] = v; n++ }
+          /volt\(/    { split($2, a, "="); v = a[2]; sub(/V$/, "", v); r = $1; sub(/_V$/, "", r); volts[r] = v; n++ }
+          END {
+            print "# HELP pi_pmic_rail_volts Raspberry Pi 5 PMIC rail voltage as reported by vcgencmd pmic_read_adc."
+            print "# TYPE pi_pmic_rail_volts gauge"
+            for (r in volts) printf "pi_pmic_rail_volts{rail=\"%s\"} %s\n", r, volts[r]
+            print "# HELP pi_pmic_rail_amps Raspberry Pi 5 PMIC rail current as reported by vcgencmd pmic_read_adc."
+            print "# TYPE pi_pmic_rail_amps gauge"
+            for (r in amps) printf "pi_pmic_rail_amps{rail=\"%s\"} %s\n", r, amps[r]
+            if (n == 0) exit 1
+          }' > "$tmp"; then
+        mv "$tmp" "$OUT"
+      else
+        echo "$(date -u +%FT%TZ) pmic_read_adc returned no rails" >&2
+        rm -f "$tmp"
+      fi
+      sleep "$INTERVAL"
+    done
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: pi5-pmic
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/name: pi5-pmic
+    app.kubernetes.io/part-of: swarmchestrate
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pi5-pmic
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pi5-pmic
+        app.kubernetes.io/part-of: swarmchestrate
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        feature.node.kubernetes.io/power-source: pmic
+        kubernetes.io/arch: arm64
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: pmic
+          image: busybox:1.37
+          command: ["/bin/sh", "/scripts/pmic.sh"]
+          env:
+            - {name: INTERVAL, value: "5"}
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: hostroot, mountPath: /host, readOnly: true}
+            - {name: textfile, mountPath: /textfile}
+      volumes:
+        - name: scripts
+          configMap: {name: pi5-pmic-script, defaultMode: 0555}
+        - name: hostroot
+          hostPath: {path: /, type: Directory}
+        - name: textfile
+          hostPath: {path: /var/lib/swch-energy/textfile, type: DirectoryOrCreate}

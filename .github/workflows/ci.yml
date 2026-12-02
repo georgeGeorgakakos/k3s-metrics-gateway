@@ -20,8 +20,11 @@ jobs:
         run: |
           python scripts/render_manifest.py
           python scripts/build_demo_data.py
+          python scripts/bundle_energy.py
           git diff --exit-code -- deploy/ src/swch_metrics/client/ui/demo-data.json \
-            || { echo "::error::Run 'make manifest demo-data' and commit the result"; exit 1; }
+            || { echo "::error::Run 'make manifest energy-manifest demo-data' and commit the result"; exit 1; }
+      - name: Energy shell scripts syntax
+        run: for f in energy/scripts/*.sh; do sh -n "$f"; done
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

@@ -237,6 +237,8 @@ def build(a: argparse.Namespace) -> list[dict]:
                              {"name": "EMS_NAMESPACES", "value": ems_namespaces},
                              {"name": "EMS_DEPLOYMENT", "value": a.ems_deployment},
                              {"name": "PROMETHEUS_URL", "value": a.prometheus_url or ""},
+                             {"name": "ENERGY_NAMESPACE", "value": a.energy_namespace},
+                             {"name": "ENERGY_DERIVED", "value": "true" if a.energy_derived else "false"},
                              {"name": "ROOT_PATH", "value": a.gateway_path if a.expose_gateway == "ingress" else ""},
                          ],
                          "readinessProbe": {"httpGet": {"path": "/health", "port": 8000}, "periodSeconds": 10},
@@ -345,6 +347,10 @@ def main() -> None:
     ap.add_argument("--ems-namespaces", default="swarm-system,default")
     ap.add_argument("--ems-deployment", default="emsserver-ems-server")
     ap.add_argument("--prometheus-url")
+    ap.add_argument("--energy-namespace", default="swch-energy",
+                    help="namespace of the energy exporters (energy/manifests)")
+    ap.add_argument("--energy-derived", action="store_true",
+                    help="enable /energy/estimates for nodes without a native power source")
     ap.add_argument("--optimusdb-url", help="enable the trust sink, e.g. http://193.225.250.240/optimusdb1")
     ap.add_argument("--trust-cluster", help="cluster name in the trust documents (default: topology cluster_id)")
     ap.add_argument("--trust-namespaces", help="comma-separated namespaces evaluated for trust (default: all)")

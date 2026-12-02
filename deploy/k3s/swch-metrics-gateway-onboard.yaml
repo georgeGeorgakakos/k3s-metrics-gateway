@@ -189,6 +189,10 @@ spec:
           value: emsserver-ems-server
         - name: PROMETHEUS_URL
           value: ''
+        - name: ENERGY_NAMESPACE
+          value: swch-energy
+        - name: ENERGY_DERIVED
+          value: 'false'
         - name: ROOT_PATH
           value: /swch-metrics
         readinessProbe:

@@ -342,3 +342,55 @@ class HttpJson(Collector):
             _emit(out, self.params["metric_name"], dig(it, self.params["value_field"]), lbl,
                   str(inst) if inst is not None else None)
         return out
+
+
+@register
+class Energy(Collector):
+    type = "energy"
+    title = "Energy (native readings)"
+    description = ("Power and energy of every node exactly as the hardware reports it, from the gateway's "
+                   "/energy endpoints: RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU "
+                   "watts (native), smart plugs (plugs) or estimates for nodes without a native source "
+                   "(estimates, derived layer). Metric names and units are kept; labels add node, exporter, "
+                   "unit and quality (measured | estimated).")
+    endpoint = "/energy/metrics"
+    default_interval = "30s"
+    params_schema = {"layer": param("string", "native", "Which readings: native, plugs or estimates",
+                                    enum=["native", "plugs", "estimates"]),
+                     "node": param("string", None, "Only this node (empty = all nodes)"),
+                     "metric": param("string", None, "Only metric names starting with this prefix, e.g. node_rapl_")}
+    outputs = []
+    _PATHS = {"native": "/energy/metrics", "plugs": "/energy/plugs", "estimates": "/energy/estimates"}
+
+    def path(self):
+        return self._PATHS.get(self.params.get("layer") or "native", "/energy/metrics")
+
+    def query(self):
+        if (self.params.get("layer") or "native") != "native":
+            return {}
+        return {k: self.params[k] for k in ("node", "metric") if self.params.get(k)}
+
+    def transform(self, data):
+        out: list[Sample] = []
+        metric = self.params.get("metric")
+        node = self.params.get("node")
+        for s in (data or {}).get("samples", []):
+            if (metric and not s["name"].startswith(metric)) or (node and s.get("node") != node):
+                continue
+            lbl = {k: str(v) for k, v in (s.get("labels") or {}).items()}
+            lbl.update({"node": s.get("node") or "", "exporter": s.get("exporter", ""),
+                        "quality": s.get("quality", "measured")})
+            if s.get("unit"):
+                lbl["unit"] = s["unit"]
+            if s.get("method"):
+                lbl["method"] = s["method"]
+            _emit(out, s["name"], s.get("value"), lbl, self.instance_of(s))
+        return out
+
+    # one series per zone / rail / GPU / plug, so two RAPL sockets of a node do not share a chart line
+    _SERIES_KEYS = ("index", "rail", "uuid", "chip", "sensor", "plug")
+
+    def instance_of(self, s: dict) -> str | None:
+        node = s.get("node")
+        parts = [str(s["labels"][k]) for k in self._SERIES_KEYS if (s.get("labels") or {}).get(k) not in (None, "")]
+        return "/".join([node or "cluster", *parts]) if parts else node

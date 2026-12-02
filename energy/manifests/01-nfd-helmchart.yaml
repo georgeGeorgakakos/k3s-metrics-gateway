@@ -1,0 +1,25 @@
+# Node Feature Discovery, installed by the k3s built-in Helm controller.
+# The energy-probe (02) writes /etc/kubernetes/node-feature-discovery/features.d/energy
+# on every node; NFD turns each line into a node label:
+#   power-source=rapl  ->  feature.node.kubernetes.io/power-source=rapl
+# Pin the chart version you have tested.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: node-feature-discovery
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+spec:
+  repo: https://kubernetes-sigs.github.io/node-feature-discovery/charts
+  chart: node-feature-discovery
+  version: "0.18.3"
+  targetNamespace: node-feature-discovery
+  createNamespace: true
+  valuesContent: |-
+    worker:
+      tolerations:
+        - operator: Exists
+      config:
+        core:
+          sleepInterval: 60s

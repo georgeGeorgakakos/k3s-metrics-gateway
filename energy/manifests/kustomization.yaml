@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Native layer only. Add ../derived for the optional estimates layer:
+#   kubectl apply -k energy/manifests && kubectl apply -k energy/derived
+# No global namespace: the NFD HelmChart must stay in kube-system.
+resources:
+  - 00-namespace.yaml
+  - 01-nfd-helmchart.yaml
+  - 02-energy-probe.yaml
+  - 03-node-exporter.yaml
+  - 04-pi5-pmic.yaml
+  - 05-ipmi-exporter.yaml
+  - 06-nvidia-gpu-exporter.yaml
+  - 07-smart-plugs.yaml
+  - 10-networkpolicy.yaml

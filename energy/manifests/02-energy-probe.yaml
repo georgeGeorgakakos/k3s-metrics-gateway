@@ -1,0 +1,147 @@
+# energy-probe: runs on EVERY node and only DETECTS which native power source the node
+# has (it measures nothing). It reads /sys read-only and writes:
+#   1. an NFD feature file -> node labels that decide which exporter runs where
+#   2. energy_power_source_info{...} 1 into the node_exporter textfile folder
+#
+# Labels (prefix feature.node.kubernetes.io/):
+#   power-source = rapl | pmic | hwmon | none   (first match below)
+#   energy-board = rpi5 | rpi | jetson | none
+#   energy-gpu   = nvidia | none
+#   energy-bmc   = ipmi | none
+# Checks, first match wins for power-source:
+#   /etc/swch-energy/power-source on the host       -> manual override
+#   /sys/class/powercap/intel-rapl:0 exists          -> rapl   (Intel / AMD bare metal, cloud .metal)
+#   device-tree model "Raspberry Pi 5"               -> pmic
+#   hwmon ina3221 or a power*_input/_average file    -> hwmon  (Jetson, ARM servers, ACPI power meter)
+#   otherwise                                        -> none   (cloud / generic VM, Raspberry Pi 4 and older)
+#   /sys/class/ipmi/ipmi0 exists                     -> energy-bmc=ipmi
+#   PCI vendor 0x10de with display class 0x03xx      -> energy-gpu=nvidia
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: energy-probe-script
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+data:
+  probe.sh: |
+    #!/bin/sh
+    set -eu
+    SYS="${SYS:-/host/sys}"
+    OUT_FEAT="${OUT_FEAT:-/features.d/energy}"
+    OUT_PROM="${OUT_PROM:-/textfile/energy_probe.prom}"
+    OVERRIDE="${OVERRIDE:-/host/etc/swch-energy/power-source}"
+    INTERVAL="${INTERVAL:-300}"
+    ONCE="${ONCE:-false}"
+
+    detect() {
+      src=none; board=none; gpu=none; bmc=none; model=""
+      if [ -r "$SYS/firmware/devicetree/base/model" ]; then
+        model=$(tr -d '\000' < "$SYS/firmware/devicetree/base/model")
+      fi
+      case "$model" in
+        "Raspberry Pi 5"*) board=rpi5 ;;
+        "Raspberry Pi"*)   board=rpi ;;
+        *Jetson*)          board=jetson ;;
+      esac
+      if [ -d "$SYS/class/powercap/intel-rapl:0" ]; then
+        src=rapl
+      elif [ "$board" = rpi5 ]; then
+        src=pmic
+      elif [ "$board" != rpi ]; then
+        for n in "$SYS"/class/hwmon/hwmon*/name; do
+          [ -r "$n" ] || continue
+          d=$(dirname "$n")
+          if grep -qi ina3221 "$n"; then src=hwmon; fi
+          for p in "$d"/power*_input "$d"/power*_average; do
+            [ -r "$p" ] && src=hwmon
+          done
+        done
+      fi
+      [ -e "$SYS/class/ipmi/ipmi0" ] && bmc=ipmi
+      for v in "$SYS"/bus/pci/devices/*/vendor; do
+        [ -r "$v" ] || continue
+        if [ "$(cat "$v")" = "0x10de" ]; then
+          case "$(cat "$(dirname "$v")/class")" in 0x03*) gpu=nvidia ;; esac
+        fi
+      done
+      if [ -r "$OVERRIDE" ]; then
+        o=$(tr -d ' \t\r\n' < "$OVERRIDE")
+        [ -n "$o" ] && src="$o"
+      fi
+    }
+
+    write() {
+      tmp="$OUT_FEAT.tmp"
+      printf 'power-source=%s\nenergy-board=%s\nenergy-gpu=%s\nenergy-bmc=%s\n' "$src" "$board" "$gpu" "$bmc" > "$tmp"
+      mv "$tmp" "$OUT_FEAT"
+      tmp="$OUT_PROM.tmp"
+      {
+        echo '# HELP energy_power_source_info Native power sources detected on this node by the energy-probe.'
+        echo '# TYPE energy_power_source_info gauge'
+        echo "energy_power_source_info{source=\"$src\",board=\"$board\",gpu=\"$gpu\",bmc=\"$bmc\"} 1"
+      } > "$tmp"
+      mv "$tmp" "$OUT_PROM"
+      echo "$(date -u +%FT%TZ) power-source=$src board=$board gpu=$gpu bmc=$bmc"
+    }
+
+    while true; do
+      detect
+      write
+      [ "$ONCE" = "true" ] && exit 0
+      sleep "$INTERVAL"
+    done
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: energy-probe
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/name: energy-probe
+    app.kubernetes.io/part-of: swarmchestrate
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: energy-probe
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: energy-probe
+        app.kubernetes.io/part-of: swarmchestrate
+    spec:
+      automountServiceAccountToken: false
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: probe
+          image: busybox:1.37
+          command: ["/bin/sh", "/scripts/probe.sh"]
+          env:
+            - {name: INTERVAL, value: "300"}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: sys, mountPath: /host/sys, readOnly: true}
+            - {name: override, mountPath: /host/etc/swch-energy, readOnly: true}
+            - {name: features, mountPath: /features.d}
+            - {name: textfile, mountPath: /textfile}
+      volumes:
+        - name: scripts
+          configMap: {name: energy-probe-script, defaultMode: 0555}
+        - name: sys
+          hostPath: {path: /sys, type: Directory}
+        - name: override
+          hostPath: {path: /etc/swch-energy, type: DirectoryOrCreate}
+        - name: features
+          hostPath: {path: /etc/kubernetes/node-feature-discovery/features.d, type: DirectoryOrCreate}
+        - name: textfile
+          hostPath: {path: /var/lib/swch-energy/textfile, type: DirectoryOrCreate}

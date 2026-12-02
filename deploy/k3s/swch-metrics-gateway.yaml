@@ -180,7 +180,10 @@ data:
     \  - pod_memory_pct_of_limit\n  - pod_restarts\n  - pod_running\n- id: warnings\n\
     \  type: events\n  interval: 60s\n  params:\n    type: Warning\n- id: topology\n\
     \  type: topology\n  interval: 2m\n- id: control-plane\n  type: apiserver_health\n\
-    \  interval: 30s\n"
+    \  interval: 30s\n- id: energy-native\n  type: energy\n  interval: 30s\n  params:\n\
+    \    layer: native\n- id: energy-plugs\n  type: energy\n  interval: 30s\n  params:\n\
+    \    layer: plugs\n- id: energy-estimates\n  type: energy\n  interval: 60s\n \
+    \ enabled: false\n  params:\n    layer: estimates\n"
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -302,6 +305,10 @@ spec:
           value: emsserver-ems-server
         - name: PROMETHEUS_URL
           value: ''
+        - name: ENERGY_NAMESPACE
+          value: swch-energy
+        - name: ENERGY_DERIVED
+          value: 'false'
         - name: ROOT_PATH
           value: ''
         readinessProbe:

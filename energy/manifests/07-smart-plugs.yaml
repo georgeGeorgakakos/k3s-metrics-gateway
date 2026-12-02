@@ -1,0 +1,21 @@
+# Smart plugs: watts and energy at the wall, read by the gateway from each device's own HTTP API
+# (GET /energy/plugs). Use them for nodes with no native source (Raspberry Pi 4 and older,
+# small edge boxes) or as ground truth next to RAPL. The plug must be reachable from the gateway pod.
+#
+# kind         request                               fields copied unchanged
+# shelly-gen2  /rpc/Switch.GetStatus?id=<channel>    apower (W), voltage (V), current (A), aenergy.total (Wh)
+# shelly-gen1  /status                               meters[<channel>].power (W), meters[<channel>].total (Wmin)
+# tasmota      /cm?cmnd=Status%2010                  ENERGY.Power (W), Voltage (V), Current (A), Total (kWh)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swch-energy-plugs
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+data:
+  plugs.yaml: |
+    plugs: []
+    # plugs:
+    #   - {id: plug-pi4-01, node: pi4-01, url: http://192.168.10.50, kind: shelly-gen2, channel: 0}
+    #   - {id: plug-nuc-01, node: nuc-01, url: http://192.168.10.51, kind: tasmota}

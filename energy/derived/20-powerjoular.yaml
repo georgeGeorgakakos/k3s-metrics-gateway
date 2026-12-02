@@ -1,0 +1,54 @@
+# DERIVED layer (optional). Raspberry Pi 4 / 3 / Zero have no power sensor, so there is no
+# native reading. PowerJoular ESTIMATES CPU power from utilisation with per-model regression
+# models and writes powerjoular_* gauges into the node_exporter textfile folder. The gateway
+# serves them only through /energy/estimates (ENERGY_DERIVED=true), labelled quality="estimated".
+# Prefer a smart plug (07-smart-plugs.yaml) when you need a measured value for these boards.
+# Image: build it from images/powerjoular-sidecar (see README) and set the tag below.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: powerjoular
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/name: powerjoular
+    app.kubernetes.io/part-of: swarmchestrate
+    swarmchestrate.eu/energy-layer: derived
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: powerjoular
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: powerjoular
+        app.kubernetes.io/part-of: swarmchestrate
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        feature.node.kubernetes.io/power-source: none
+        feature.node.kubernetes.io/energy-board: rpi
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: powerjoular
+          image: ghcr.io/OWNER/powerjoular-sidecar:2.0.0   # <-- set to your pushed image
+          env:
+            - {name: OUT, value: /textfile/powerjoular.prom}
+            - {name: INTERVAL, value: "5"}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: textfile, mountPath: /textfile}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: textfile
+          hostPath: {path: /var/lib/swch-energy/textfile, type: DirectoryOrCreate}

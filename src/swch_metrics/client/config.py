@@ -226,6 +226,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         {"id": "warnings", "type": "events", "interval": "60s", "params": {"type": "Warning"}},
         {"id": "topology", "type": "topology", "interval": "2m"},
         {"id": "control-plane", "type": "apiserver_health", "interval": "30s"},
+        # Energy (see energy/README.md). Native readings are passed through unchanged;
+        # estimates need ENERGY_DERIVED=true on the gateway, so they start disabled.
+        {"id": "energy-native", "type": "energy", "interval": "30s", "params": {"layer": "native"}},
+        {"id": "energy-plugs", "type": "energy", "interval": "30s", "params": {"layer": "plugs"}},
+        {"id": "energy-estimates", "type": "energy", "interval": "60s", "enabled": False,
+         "params": {"layer": "estimates"}},
     ],
 }
 

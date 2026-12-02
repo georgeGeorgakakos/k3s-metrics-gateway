@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **Energy** ([energy/README.md](energy/README.md)): native power and energy of every node, passed through
+  unchanged. `energy/manifests` (namespace `swch-energy`): Node Feature Discovery, `energy-probe` (detects RAPL,
+  Raspberry Pi 5 PMIC, hwmon/INA3221, BMC, NVIDIA GPU and labels the node), node-exporter (rapl, hwmon, textfile),
+  `pi5-pmic`, `ipmi-exporter`, `nvidia-gpu-exporter`, smart-plug list, NetworkPolicy; single-file bundle
+  `deploy/k3s/swch-energy.yaml` (`make energy-manifest`). Optional derived layer `energy/derived` (PowerJoular).
+- Gateway: `GET /energy/sources`, `/energy/metrics` (json or Prometheus text), `/energy/plugs` (Shelly Gen1/Gen2,
+  Tasmota), `/energy/estimates` (Cloud Carbon Footprint model and PowerJoular, only with `ENERGY_DERIVED=true`);
+  `energy exporters` in `/capabilities`; per-node `energy` block and `/energy/*` in the topology catalog.
+  `render_manifest.py --energy-namespace`, `--energy-derived`.
+- Client: collector type `energy` (`layer: native | plugs | estimates`); default collectors `energy-native`,
+  `energy-plugs` (on) and `energy-estimates` (off); `upgrade-hostB.sh` adds them to a saved config.
+- `energy/scripts/`: `energy-host.sh` (all native readings of one host), `energy-cluster.sh` (through the gateway),
+  `energy-ui.sh` (as the EMS sidecar / UI sees them).
 - `docs/archimate/Swarmchestrate_Trust-Lifecycle.xml` + view 3: where every kbtrust field is calculated and stored.
 - `kbtrust-query.sh`: nested paths (`subject.kind=pod`) and `--criteria '<json>'` with operators;
   `deploy/onboard/kbtrust-filter-test.sh`; `docs/query-kbtrust.md` corrected: OptimusDB `crudget` filters nested

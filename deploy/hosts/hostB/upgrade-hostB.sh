@@ -64,8 +64,16 @@ for c in cfg.setdefault("collectors", []):
         c["metrics"].append("pod_running"); changed = True
 if not any(c.get("type") == "apiserver_health" for c in cfg["collectors"]):
     cfg["collectors"].append({"id": "control-plane", "type": "apiserver_health", "interval": "30s"}); changed = True
+# energy collectors (energy/README.md): native + plugs on, estimates off
+have = {c.get("id") for c in cfg["collectors"]}
+for c in ({"id": "energy-native", "type": "energy", "interval": "30s", "params": {"layer": "native"}},
+          {"id": "energy-plugs", "type": "energy", "interval": "30s", "params": {"layer": "plugs"}},
+          {"id": "energy-estimates", "type": "energy", "interval": "60s", "enabled": False,
+           "params": {"layer": "estimates"}}):
+    if c["id"] not in have:
+        cfg["collectors"].append(c); changed = True
 if changed:
-    call("PUT", "/api/config", {"config": cfg}); print("  ✓ trust sink enabled (OptimusDB kbtrust), pod_running + control-plane collectors")
+    call("PUT", "/api/config", {"config": cfg}); print("  ✓ trust sink enabled (OptimusDB kbtrust), pod_running, control-plane and energy collectors")
 else:
     print("  ✓ trust sink already enabled")
 PY

@@ -1,7 +1,7 @@
 IMAGE ?= ghcr.io/georgegeorgakakos/k3s-metrics-gateway
 VERSION ?= $(shell python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
 
-.PHONY: install test manifest demo-data image import-k3s run-gateway run-client site
+.PHONY: install test manifest energy-manifest demo-data image import-k3s run-gateway run-client site
 
 install:            ## editable install with dev deps
 	pip install -e ".[dev]"
@@ -12,6 +12,9 @@ test:               ## unit tests
 manifest:           ## regenerate deploy/k3s/*.yaml and deploy/ems/*.yaml
 	python3 scripts/render_manifest.py
 	python3 scripts/render_manifest.py --onboard-template -o deploy/k3s/swch-metrics-gateway-onboard.yaml
+
+energy-manifest:    ## bundle energy/manifests into deploy/k3s/swch-energy.yaml (k3s auto-deploy folder)
+	python3 scripts/bundle_energy.py
 
 demo-data:          ## regenerate the UI demo data (GitHub Pages)
 	python3 scripts/build_demo_data.py

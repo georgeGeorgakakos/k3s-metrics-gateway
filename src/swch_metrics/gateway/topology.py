@@ -73,6 +73,14 @@ ENDPOINTS: list[dict[str, str]] = [
      "description": "Range PromQL query"},
     {"id": "prometheus_presets", "path": "/prometheus/pods/{preset}", "source": "prometheus",
      "description": "Ready-made pod PromQL presets"},
+    {"id": "energy_sources", "path": "/energy/sources", "source": "core",
+     "description": "Per node: detected power source and running energy exporters"},
+    {"id": "energy_metrics", "path": "/energy/metrics", "source": "energy",
+     "description": "Native energy readings, unchanged (RAPL joules, rail V/A, BMC and GPU watts)"},
+    {"id": "energy_plugs", "path": "/energy/plugs", "source": "core",
+     "description": "Smart-plug watts and energy totals, as the devices report them"},
+    {"id": "energy_estimates", "path": "/energy/estimates", "source": "energy_derived",
+     "description": "Derived estimates for nodes without a native source (ENERGY_DERIVED=true)"},
     {"id": "topology", "path": "/topology", "source": "core",
      "description": "This topology document"},
     {"id": "raw", "path": "/raw?path={api_path}", "source": "core",
@@ -144,7 +152,11 @@ def build_topology(k: K8s, capabilities: dict[str, Any] | None = None) -> dict[s
                 "kubelet_summary": f"/nodes/{md['name']}/summary",
                 "cadvisor": f"/nodes/{md['name']}/cadvisor",
                 "probes": f"/nodes/{md['name']}/probes",
+                "energy": f"/energy/metrics?node={md['name']}",
             },
+            "energy": {k_: lbl.get(f"feature.node.kubernetes.io/{v}") for k_, v in
+                       (("power_source", "power-source"), ("board", "energy-board"),
+                        ("gpu", "energy-gpu"), ("bmc", "energy-bmc"))},
         })
 
     caps = capabilities or {}
@@ -155,6 +167,8 @@ def build_topology(k: K8s, capabilities: dict[str, Any] | None = None) -> dict[s
         "apiserver": caps.get("apiserver /metrics") is True,
         "kubelet": caps.get("kubelet (stats/cadvisor via nodes/proxy)") is True,
         "prometheus": caps.get("prometheus") is True,
+        "energy": caps.get("energy exporters") is True,
+        "energy_derived": os.getenv("ENERGY_DERIVED", "false").lower() in ("1", "true", "yes", "on"),
         "core": True,
     }
     base = gateway_url()

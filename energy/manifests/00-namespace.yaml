@@ -1,0 +1,13 @@
+# Namespace of the energy exporters. The gateway discovers exporters here
+# (pods labelled swarmchestrate.eu/energy-exporter=true), see ENERGY_NAMESPACE.
+# PSA "privileged": the exporters read host /sys and two of them need a device
+# (/dev/vcio on Raspberry Pi 5, /dev/ipmi0 on servers with a BMC).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: swch-energy
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
