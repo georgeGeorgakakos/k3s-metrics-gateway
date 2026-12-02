@@ -29,6 +29,15 @@ get() { curl -s --max-time 30 ${KEY:+-H "X-API-Key: $KEY"} "$GATEWAY$1"; }
 pretty() { if command -v jq >/dev/null 2>&1; then jq "$@"; else cat; fi; }
 h() { printf '\n== %s ==\n' "$1"; }
 
+# the /energy endpoints exist from gateway 0.4.0 on
+VER=$(get /health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+if ! get /energy/sources | grep -q '^\['; then
+  echo "Gateway at $GATEWAY answers version '${VER:-?}' without the /energy endpoints."
+  echo "Upgrade it to 0.4.0 or newer (host A: bash upgrade-hostA.sh <token>), then run this again."
+  exit 1
+fi
+echo "gateway version $VER"
+
 case "$WHAT" in
   metrics) get "/energy/metrics?format=prometheus"; exit ;;
   node) get "/energy/metrics?format=prometheus&node=${2:?node name}"; exit ;;

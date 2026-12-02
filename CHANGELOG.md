@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- `docs/metrics-raw-and-calculated.md`: how to read every metric raw (k3s), through the gateway and in the UI, and
+  every calculation with its formula (gateway, sidecar collectors, trust).
+
 ## 0.4.0: energy
 - **Energy** ([energy/README.md](energy/README.md)): native power and energy of every node, passed through
   unchanged. `energy/manifests` (namespace `swch-energy`): Node Feature Discovery, `energy-probe` (detects RAPL,

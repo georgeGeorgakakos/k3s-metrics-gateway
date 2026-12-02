@@ -1,5 +1,7 @@
 # Energy metrics for Swarmchestrate k3s clusters
 
+> All other metrics (CPU, memory, network, restarts, events …), raw and calculated: [docs/metrics-raw-and-calculated.md](../docs/metrics-raw-and-calculated.md).
+
 Every node of a Swarmchestrate k3s cluster reports its power and energy **as its own hardware
 measures it**: edge boards, bare-metal servers, GPU nodes, cloud bare-metal instances. The values
 reach EMS through the same path as every other metric: energy exporters, then the k3s Metrics
