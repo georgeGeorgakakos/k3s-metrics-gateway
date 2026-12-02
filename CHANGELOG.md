@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0: energy
 - **Energy** ([energy/README.md](energy/README.md)): native power and energy of every node, passed through
   unchanged. `energy/manifests` (namespace `swch-energy`): Node Feature Discovery, `energy-probe` (detects RAPL,
   Raspberry Pi 5 PMIC, hwmon/INA3221, BMC, NVIDIA GPU and labels the node), node-exporter (rapl, hwmon, textfile),

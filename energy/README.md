@@ -131,9 +131,8 @@ kubectl apply -k energy/manifests
 sudo cp deploy/k3s/swch-energy.yaml /var/lib/rancher/k3s/server/manifests/
 ```
 
-**3. Gateway.** It must run an image built from this code (the `/energy/*` endpoints are newer
-than release 0.3.1): cut a release (`make image`, or the release workflow) and set the tag with
-`VERSION`. Then re-render and re-apply its manifest. Add `--energy-derived` only if you want the estimates layer:
+**3. Gateway.** It must run release 0.4.0 or newer (the first with the `/energy/*`
+endpoints); `upgrade-hostA.sh` installs it. Then re-render and re-apply its manifest. Add `--energy-derived` only if you want the estimates layer:
 
 ```bash
 python3 scripts/render_manifest.py -o deploy/k3s/swch-metrics-gateway.yaml            # native only

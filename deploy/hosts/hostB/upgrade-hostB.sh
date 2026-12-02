@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.3.1+ (one sidecar, many gateways)
+# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.4.0 (one sidecar, many gateways, energy collectors)
 # and enable self-registration of gateways. Keeps the API key and UI password as they are.
 # Also enables the OptimusDB trust sink if it is not on yet (TRUST_NS=optimusddc to limit it to OptimusDB pods).
 # Run in /opt/iccs/Scripts/SetupK3sMetric:   bash upgrade-hostB.sh
 # Prints the REGISTRATION TOKEN that every k3s host (incl. host A) needs.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=default; EMS=emsserver-ems-server
-VERSION="${VERSION:-0.3.1}"
+VERSION="${VERSION:-0.4.0}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 UI="${UI:-http://localhost/swch-metrics-ui}"
 PW="${PW:-$(grep ' UI_PASSWORD:' "$DIR/hostB-ems.yaml" 2>/dev/null | awk '{print $2}')}"
@@ -64,9 +64,10 @@ for c in cfg.setdefault("collectors", []):
         c["metrics"].append("pod_running"); changed = True
 if not any(c.get("type") == "apiserver_health" for c in cfg["collectors"]):
     cfg["collectors"].append({"id": "control-plane", "type": "apiserver_health", "interval": "30s"}); changed = True
-# energy collectors (energy/README.md): native + plugs on, estimates off
+# energy collectors (energy/README.md): native + plugs on, estimates off; only if this sidecar has the type (0.4.0+)
 have = {c.get("id") for c in cfg["collectors"]}
-for c in ({"id": "energy-native", "type": "energy", "interval": "30s", "params": {"layer": "native"}},
+types = {t.get("type") for t in call("GET", "/api/collector-types")}
+for c in () if "energy" not in types else ({"id": "energy-native", "type": "energy", "interval": "30s", "params": {"layer": "native"}},
           {"id": "energy-plugs", "type": "energy", "interval": "30s", "params": {"layer": "plugs"}},
           {"id": "energy-estimates", "type": "energy", "interval": "60s", "enabled": False,
            "params": {"layer": "estimates"}}):

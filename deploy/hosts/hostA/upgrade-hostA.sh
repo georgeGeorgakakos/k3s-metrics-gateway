@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Host A (k3s + OptimusDB, 193.225.250.240): upgrade the gateway to v0.3.1+ and let it register
+# Host A (k3s + OptimusDB, 193.225.250.240): upgrade the gateway to v0.4.0 (energy endpoints) and let it register
 # itself with the EMS sidecar on host B. Keeps the API key as it is.
 # Run in /opt/iccs/Scripts/SetupK3sMetric:   bash upgrade-hostA.sh <registration-token-from-host-B>
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=swarm-system; D=swch-metrics-gateway
-VERSION="${VERSION:-0.3.1}"
+VERSION="${VERSION:-0.4.0}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 TOKEN="${1:-${REGISTRATION_TOKEN:-}}"
 REGISTER_URL="${REGISTER_URL:-http://193.225.251.34/swch-metrics-ui/api/register}"

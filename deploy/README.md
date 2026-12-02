@@ -76,7 +76,7 @@ sudo curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-
 sh energy-cluster.sh                                                  # labels, exporters, /energy/* readings
 ```
 
-The `/energy/*` endpoints need a gateway image built from a release that contains them (newer than 0.3.1).
+The `/energy/*` endpoints need gateway and sidecar 0.4.0 or newer.
 
 ## New k3s host (host C, D, …)
 
@@ -121,7 +121,7 @@ See [docs/query-kbtrust.md](../docs/query-kbtrust.md).
 | [`ems/`](ems/) | manual EMS sidecar patch (generated) |
 | [`examples/`](examples/) | client configurations and the cluster-builder example |
 
-**Versions.** Scripts are taken from `main`. The image version they install is set by `VERSION` (default `0.3.1`);
+**Versions.** Scripts are taken from `main`. The image version they install is set by `VERSION` (default `0.4.0`);
 run `VERSION=<x.y.z> bash <script>` for another release.
 
 **Generated files** (`host*-*.yaml`, `swch-metrics-gateway-autoregister.yaml`, `fleet-api-key`) contain keys.

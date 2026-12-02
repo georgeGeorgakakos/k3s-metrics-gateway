@@ -27,7 +27,7 @@ for f in make-autoregister-manifest.sh e2e-check.sh kbtrust-query.sh kbtrust-fil
 sudo chmod +x *.sh
 ```
 
-The scripts come from `main`; the image they install is set by `VERSION` (default `0.3.1`). Release assets carry
+The scripts come from `main`; the image they install is set by `VERSION` (default `0.4.0`). Release assets carry
 the scripts as they were at that tag.
 
 ## A · Zero-touch (no command on the new host)
