@@ -65,6 +65,31 @@ hw() {
     elif have ipmi-dcmi; then ipmi-dcmi --get-system-power-statistics 2>&1 || true
     else echo "/dev/ipmi0 present; install ipmitool or freeipmi to read it"; fi
   else echo "no /dev/ipmi0 (no BMC, or ipmi_devintf not loaded)"; fi
+
+  h "Netdata agent on this host (port ${NETDATA_PORT:-19999}) - power / energy charts, as Netdata reports them"
+  NDP="${NETDATA_PORT:-19999}"
+  if curl -s --max-time 3 "http://127.0.0.1:$NDP/api/v1/info" | grep -q '"version"'; then
+    echo "Netdata $(curl -s --max-time 3 "http://127.0.0.1:$NDP/api/v1/info" | sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' | head -1) answers on :$NDP"
+    NDF=$(mktemp)
+    curl -s --max-time 10 "http://127.0.0.1:$NDP/api/v1/allmetrics?format=json" > "$NDF"
+    python3 - "$NDF" <<'PY' || echo "  (could not read allmetrics)"
+import json, re, sys
+units = {"w", "watts", "mw", "milliwatts", "kw", "kilowatts", "j", "joules", "kj", "kilojoules",
+         "wh", "watt-hours", "kwh", "kilowatt-hours"}
+n = 0
+for cid, ch in (json.load(open(sys.argv[1])) or {}).items():
+    u = str(ch.get("units", ""))
+    if re.sub(r"\s+", "", u.lower()) in units:
+        ctx = ch.get("context", cid)
+        for d in (ch.get("dimensions") or {}).values():
+            print(ctx, cid, d.get("name"), "=", d.get("value"), u)
+            n += 1
+print("(%d power/energy series)" % n if n else "(no power/energy charts: no RAPL/IPMI/GPU/sensor data reached Netdata)")
+PY
+    rm -f "$NDF"
+  else
+    echo "no Netdata agent on :$NDP"
+  fi
 }
 
 k3s() {

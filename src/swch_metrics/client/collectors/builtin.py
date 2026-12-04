@@ -347,20 +347,22 @@ class HttpJson(Collector):
 @register
 class Energy(Collector):
     type = "energy"
-    title = "Energy (native readings)"
-    description = ("Power and energy of every node exactly as the hardware reports it, from the gateway's "
-                   "/energy endpoints: RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU "
-                   "watts (native), smart plugs (plugs) or estimates for nodes without a native source "
-                   "(estimates, derived layer). Metric names and units are kept; labels add node, exporter, "
-                   "unit and quality (measured | estimated).")
+    title = "Energy (native, plugs, Netdata, estimates)"
+    description = ("Power and energy of every node from the gateway's /energy endpoints. layer=native: values "
+                   "exactly as the hardware reports them (RAPL joule counters, PMIC / INA3221 rail volts and amps, "
+                   "BMC and GPU watts, Netdata power charts); plugs: smart plugs; estimates: nodes without a "
+                   "native source (derived layer, needs ENERGY_DERIVED=true on the gateway); netdata: the Netdata "
+                   "agents found per node (up, power series, used as source). Metric names and units are kept; "
+                   "labels add node, exporter, unit and quality (measured | estimated).")
     endpoint = "/energy/metrics"
     default_interval = "30s"
-    params_schema = {"layer": param("string", "native", "Which readings: native, plugs or estimates",
-                                    enum=["native", "plugs", "estimates"]),
+    params_schema = {"layer": param("string", "native", "Which readings: native, plugs, estimates or netdata",
+                                    enum=["native", "plugs", "estimates", "netdata"]),
                      "node": param("string", None, "Only this node (empty = all nodes)"),
                      "metric": param("string", None, "Only metric names starting with this prefix, e.g. node_rapl_")}
-    outputs = []
-    _PATHS = {"native": "/energy/metrics", "plugs": "/energy/plugs", "estimates": "/energy/estimates"}
+    outputs = ["netdata_agent_up", "netdata_agent_power_series", "netdata_agent_used_as_source"]
+    _PATHS = {"native": "/energy/metrics", "plugs": "/energy/plugs", "estimates": "/energy/estimates",
+              "netdata": "/energy/netdata"}
 
     def path(self):
         return self._PATHS.get(self.params.get("layer") or "native", "/energy/metrics")
@@ -371,6 +373,8 @@ class Energy(Collector):
         return {k: self.params[k] for k in ("node", "metric") if self.params.get(k)}
 
     def transform(self, data):
+        if (self.params.get("layer") or "native") == "netdata":
+            return self._agents(data)
         out: list[Sample] = []
         metric = self.params.get("metric")
         node = self.params.get("node")
@@ -387,8 +391,24 @@ class Energy(Collector):
             _emit(out, s["name"], s.get("value"), lbl, self.instance_of(s))
         return out
 
+    def _agents(self, data):
+        """One set of values per Netdata agent: reachable, how many power/energy series, used as the node's source."""
+        out: list[Sample] = []
+        node = self.params.get("node")
+        mode = (data or {}).get("mode", "")
+        for a in (data or {}).get("agents", []):
+            if node and a.get("node") != node:
+                continue
+            lbl = {"node": a.get("node") or "", "via": a.get("via") or "", "version": a.get("version") or "",
+                   "url": a.get("url") or "", "mode": mode, "exporter": "netdata"}
+            inst = a.get("node") or None
+            _emit(out, "netdata_agent_up", 0 if a.get("error") else 1, lbl, inst)
+            _emit(out, "netdata_agent_power_series", a.get("power_series") or 0, lbl, inst)
+            _emit(out, "netdata_agent_used_as_source", 1 if a.get("used_as_native_source") else 0, lbl, inst)
+        return out
+
     # one series per zone / rail / GPU / plug, so two RAPL sockets of a node do not share a chart line
-    _SERIES_KEYS = ("index", "rail", "uuid", "chip", "sensor", "plug")
+    _SERIES_KEYS = ("index", "rail", "uuid", "chip", "sensor", "plug", "chart", "dimension")
 
     def instance_of(self, s: dict) -> str | None:
         node = s.get("node")

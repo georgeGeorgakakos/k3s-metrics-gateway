@@ -50,7 +50,10 @@ h "Energy exporters"
 $KUBECTL -n swch-energy get ds,pods -o wide
 
 h "GET /energy/sources  (what each node can measure natively)"
-get /energy/sources | pretty -c '.[] | {node, power_source, board, gpu, bmc, native_sources, exporters}'
+get /energy/sources | pretty -c '.[] | {node, power_source, board, gpu, bmc, native_sources, exporters, netdata: (.netdata.via // null)}'
+
+h "GET /energy/netdata  (Netdata agents found, and whether they are used as a native source)"
+get /energy/netdata | pretty -c '{mode, agents: [.agents[]? | {node, via, version, power_series, used_as_native_source, error}]}'
 
 h "GET /energy/metrics?format=prometheus  (native readings, unchanged)"
 get "/energy/metrics?format=prometheus"

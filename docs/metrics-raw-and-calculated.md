@@ -145,7 +145,7 @@ unchanged.
 | `gw /apiserver/metrics`, `/apiserver/health` | API server | parses; health = raw `livez` / `readyz` lines |
 | `gw /custom-metrics/...`, `/external-metrics/...` | adapter APIs | none (pass-through) |
 | `gw /topology` | core API nodes, kube-system, version, capability probes | builds the topology document, **counts** nodes |
-| `gw /energy/metrics`, `/energy/plugs` | energy exporters, smart plugs | filters, adds `node`, `unit`, `quality`; values unchanged |
+| `gw /energy/metrics`, `/energy/plugs` | energy exporters, Netdata agents (`netdata_*`), smart plugs | filters, adds `node`, `unit`, `quality`; values unchanged |
 | `gw /energy/estimates` | metrics-server + node capacity (+ PowerJoular) | **calculates** estimates (only with `ENERGY_DERIVED=true`) |
 | `gw "/raw?path=/api/v1/namespaces"` | any read-only API path | none |
 
@@ -198,7 +198,7 @@ Rounding: millicores to 3 decimals, MiB to 2 decimals, percentages to 1 decimal.
 | `/pods/overview` · `cpu_pct_of_request`, `cpu_pct_of_limit` | `100 × cpu_millicores / request_or_limit` | `null` if no request / limit |
 | `/pods/overview` · `memory_pct_of_request`, `memory_pct_of_limit` | `100 × memory_mib / request_or_limit` | same |
 | `/topology` · `summary` | counts: `nodes`, `ready` (condition `Ready=True`), `control_plane`; distinct zones, regions, clouds | `hash` changes only when the document (without timestamp) changes |
-| `/energy/estimates` · `energy_estimated_power_watts` | `vCPUs × (min + u × (max − min)) + memory_GB × 0.392`, `u = cpu_millicores / (vCPUs × 1000)` | only for nodes without a native energy source; see [energy/README.md](../energy/README.md#derived-layer-how-the-estimates-are-made) |
+| `/energy/estimates` · `energy_estimated_power_watts` | `vCPUs × (min + u × (max − min)) + memory_GB × 0.392`, `u = cpu_millicores / (vCPUs × 1000)` | only for nodes without a native energy source; see [energy-estimates.md](energy-estimates.md) |
 
 Everything not in this table is returned as Kubernetes reports it.
 
@@ -227,7 +227,8 @@ Every sample gets the prefix `swch_k3s_` and the static labels (`swarm_id`, `clu
 | `prometheus` | `/prometheus/query` | the name you give | none: the PromQL result as returned |
 | `topology` | `/topology` | `cluster_nodes_total`, `cluster_nodes_ready`, `node_ready` (1/0), `topology` (whole document) | none; the document is sent only when its hash changes |
 | `control-plane` (`apiserver_health`) | `/apiserver/health` | `apiserver_livez`, `apiserver_readyz` | **`1` if a line of the check says `passed`, else `0`** |
-| `energy-native`, `energy-plugs` (`energy`) | `/energy/metrics`, `/energy/plugs` | the native names, e.g. `node_rapl_package_joules_total`, `pi_pmic_rail_amps` | none: values as the hardware reports them |
+| `energy-native`, `energy-plugs` (`energy`) | `/energy/metrics`, `/energy/plugs` | the native names, e.g. `node_rapl_package_joules_total`, `pi_pmic_rail_amps`, `netdata_<context>_<unit>` | none: values as the hardware reports them |
+| `energy-netdata` (`energy`) | `/energy/netdata` | `netdata_agent_up`, `netdata_agent_power_series`, `netdata_agent_used_as_source` | `up` = 1 when the agent answered; `used_as_source` = 1 when the gateway uses it for that node |
 | `energy-estimates` (`energy`) | `/energy/estimates` | `energy_estimated_power_watts`, `powerjoular_total_power_watts` | none in the sidecar (the gateway calculates, see 3.2) |
 | `http_json` | any path | the name you give | none: the field you pick |
 

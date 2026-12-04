@@ -79,6 +79,8 @@ ENDPOINTS: list[dict[str, str]] = [
      "description": "Native energy readings, unchanged (RAPL joules, rail V/A, BMC and GPU watts)"},
     {"id": "energy_plugs", "path": "/energy/plugs", "source": "core",
      "description": "Smart-plug watts and energy totals, as the devices report them"},
+    {"id": "energy_netdata", "path": "/energy/netdata", "source": "core",
+     "description": "Detected Netdata agents and the power/energy charts they expose (NETDATA=auto|always|off)"},
     {"id": "energy_estimates", "path": "/energy/estimates", "source": "energy_derived",
      "description": "Derived estimates for nodes without a native source (ENERGY_DERIVED=true)"},
     {"id": "topology", "path": "/topology", "source": "core",

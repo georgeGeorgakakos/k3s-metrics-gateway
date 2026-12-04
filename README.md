@@ -436,7 +436,7 @@ Interactive OpenAPI docs are served at `/docs`. All endpoints except `/health` n
 | apiserver | `/apiserver/metrics`, `/apiserver/health` |
 | adapters | `/custom-metrics/{path}`, `/external-metrics/{path}` |
 | prometheus | `/prometheus/query`, `/prometheus/query_range`, `/prometheus/targets`, `/prometheus/pods/{preset}` |
-| energy | `/energy/sources`, `/energy/metrics`, `/energy/plugs`, `/energy/estimates` (see [energy/README.md](energy/README.md)) |
+| energy | `/energy/sources`, `/energy/metrics`, `/energy/plugs`, `/energy/netdata`, `/energy/estimates` (see [energy/README.md](energy/README.md)) |
 | topology | `/topology`, `/endpoints`, `/capabilities`, `/status` |
 | registration | `GET /registration` (status of the self-registration with EMS), `POST /registration` (register now) |
 | sidecar | `GET/PUT /client-config/{namespace}` |
@@ -551,6 +551,11 @@ Step-by-step guide with diagrams and the end-to-end test (UI → EMS → Optimus
 | [docs/trust-optimusdb.md](docs/trust-optimusdb.md) | Trust evidence (A1 Availability, A3 Operational stability) persisted in OptimusDB `kbtrust` |
 | [docs/query-kbtrust.md](docs/query-kbtrust.md) | Reading the trust records back from OptimusDB `kbtrust`: filters, `curl` queries, `kbtrust-query.sh` |
 | [docs/metrics-raw-and-calculated.md](docs/metrics-raw-and-calculated.md) | **Every metric, raw vs calculated:** commands to read each value straight from k3s, through the gateway and in the UI; every formula (gateway, sidecar, trust) |
+| [docs/energy-e2e.md](docs/energy-e2e.md) | **Energy end to end:** once per cluster, automatic per node (VM, bare metal, Pi, Jetson, ARM), path to EMS, manual one-time actions, checks, Netdata detection and use |
+| [docs/release-0.5.0.md](docs/release-0.5.0.md) | **Release 0.5.0:** what is in, fixes, defaults, short deploy, what is verified |
+| [docs/deploy-energy-0.5.0.md](docs/deploy-energy-0.5.0.md) | **Deploy 0.5.0 end to end:** release, host B, host A (`deploy-energy.sh`), estimates on, checks, roll back |
+| [docs/energy-estimates.md](docs/energy-estimates.md) | **Energy estimates:** the Cloud Energy model for nodes in VMs (swch-vm-power) and the CCF fallback, every input and step, why cloud VMs have no native power reading, and the ready-made alternatives (Scaphandre, BoaviztAPI, Kepler) |
+| [docs/energy-devices-and-arm.md](docs/energy-devices-and-arm.md) | **Devices and ARM:** what runs and what is measured or estimated on Raspberry Pi 5, Jetson, Raspberry Pi 4 (smart plug / PowerJoular), ARM servers and ARM cloud VMs; prerequisites and checks |
 | [energy/README.md](energy/README.md) | **Energy:** native readings per node type (RAPL, PMIC, INA3221, BMC, GPU, smart plugs), optional estimates, manifests, gateway API, commands on a host / through the gateway / from the UI |
 | [docs/archimate/](docs/archimate/) | ArchiMate 3.1 models (Open Exchange XML for Archi): end-to-end, A1/A3 derivation, trust evidence lifecycle; views as SVG / PNG |
 | [docs/Swarmchestrate_k3s-Metrics-Gateway_E2E-Guide_ICCS_14112026.pptx](docs/Swarmchestrate_k3s-Metrics-Gateway_E2E-Guide_ICCS_14112026.pptx) | End-to-end guide: flow, new deployment, metric list, test commands, UI guide |

@@ -48,15 +48,15 @@ const Demo = {
   env(v) { return typeof v === "string" ? v.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*(?::-([^}]*))?\}/g, (_, d) => d || "") : v; },
   secs(v) { if (typeof v === "number") return v; const m = /^(\d+(?:\.\d+)?)\s*(ms|s|sec|m|min|h|d|w)?$/i.exec(String(v).trim()); if (!m) return 30; return +m[1] * ({ ms: .001, s: 1, sec: 1, m: 60, min: 60, h: 3600, d: 86400, w: 604800 }[(m[2] || "s").toLowerCase()]); },
   wave(seed, t, base, amp) { return Math.max(0, base + amp * Math.sin(t / 60000 + seed) + amp * 0.35 * Math.sin(t / 9000 + seed * 3) + (Math.random() - .5) * amp * .25); },
-  gen(type, t) {
+  gen(type, t, c) {
     const out = [];
     this.clusters().forEach((cl, k) => {
       const lbl = { cluster: cl.cluster, gateway: cl.id, swarm_id: cl.swarm_id || "swarm-demo-01" };
-      for (const s of this.gen1(type, t, cl, k)) out.push({ ...s, labels: { ...lbl, ...s.labels } });
+      for (const s of this.gen1(type, t, cl, k, c)) out.push({ ...s, labels: { ...lbl, ...s.labels } });
     });
     return out;
   },
-  gen1(type, t, cl, k) {
+  gen1(type, t, cl, k, c) {
     const pre = this.config.metric_prefix ?? "swch_k3s_", nodes = cl.nodes_list || this.data.topology.nodes, out = [];
     const pods = (cl.pods || [["default", "optimusdb-0"], ["default", "optimusdb-1"], ["default", "web-7d9c"], ["swarm-system", "emsserver-ems-server-6f8"], ["default", "resource-agent-5b2"], ["default", "lib-optimiser-77c"]]);
     const add = (m, v, inst, labels) => out.push({ metric: pre + m, value: +Math.max(0, v + k * 3).toFixed(2), instance: inst, labels, timestamp_ms: t });
@@ -68,7 +68,25 @@ const Demo = {
     if (type === "apiserver_health") { add("apiserver_livez", 1, "apiserver", {}); add("apiserver_readyz", 1, "apiserver", {}); }
     if (type === "pod_stats") pods.forEach(([ns, p], i) => add("pod_network_rx_bytes_per_sec", this.wave(i * 7, t, 2000 + i * 900, 1500), p, { namespace: ns, pod: p }));
     if (type === "cadvisor") pods.forEach(([ns, p], i) => add("container_cpu_cfs_throttled_periods_per_sec", this.wave(i * 3, t, i === 3 ? 4 : .4, .5), p, { namespace: ns, pod: p }));
+    if (type === "energy") this.genEnergy(((c || {}).params || {}).layer || "native", t, nodes, add, (m, v, inst, labels) => out.push({ metric: pre + m, value: v, instance: inst, labels, timestamp_ms: t }));
     return out;
+  },
+  // demo energy: VM nodes get Cloud Energy estimates, the ARM edge node has Netdata (hwmon power sensor)
+  genEnergy(layer, t, nodes, add, set) {
+    nodes.forEach((n, i) => {
+      const arm = n.arch === "arm64" || /edge/.test(n.name), m = { node: n.name };
+      if (layer === "native" && arm) {
+        add("netdata_sensors_power_watts", this.wave(i + 20, t, 5.8, 1.2), `${n.name}/sensors.power_ina3221/in_power0`, { ...m, exporter: "netdata", quality: "measured", unit: "W", chart: "sensors.power_ina3221", dimension: "in_power0", family: "power", context: "sensors.power" });
+      }
+      if (layer === "estimates" && !arm) {
+        add("cloud_energy_power_watts", this.wave(i + 30, t, 9 + i * 3, 2.5), n.name, { ...m, exporter: "swch-vm-power", quality: "estimated", unit: "W", method: "cloud-energy-xgboost" });
+      }
+      if (layer === "netdata") {
+        if (!arm) return;
+        const l = { ...m, exporter: "netdata", via: "helm-pod", version: "v2.6.3", mode: "auto" };
+        set("netdata_agent_up", 1, n.name, l); set("netdata_agent_power_series", 1, n.name, l); set("netdata_agent_used_as_source", 1, n.name, l);
+      }
+    });
   },
   tick(t, warm) {
     for (const c of this.config.collectors) {
@@ -78,7 +96,7 @@ const Demo = {
     }
   },
   run(c, t = Date.now()) {
-    const st = this.states[c.id], samples = this.gen(c.type, t).map((s) => ({ ...s, collector: c.id, source: (this.data.types.find((x) => x.type === c.type) || {}).endpoint, labels: { ...Object.fromEntries(Object.entries(this.data.labels).filter(([, v]) => v)), ...s.labels } }));
+    const st = this.states[c.id], samples = this.gen(c.type, t, c).map((s) => ({ ...s, collector: c.id, source: (this.data.types.find((x) => x.type === c.type) || {}).endpoint, labels: { ...Object.fromEntries(Object.entries(this.data.labels).filter(([, v]) => v)), ...s.labels } }));
     st.runs++; st.last_run = new Date(t).toISOString(); st.last_count = samples.length; st.last_duration_ms = +(20 + Math.random() * 60).toFixed(1); st.status = "ok";
     for (const s of samples) {
       const k = s.metric + "|" + (this.clusters().length > 1 ? s.labels.cluster + "/" : "") + s.instance; if (!this.series.has(k)) this.series.set(k, []);

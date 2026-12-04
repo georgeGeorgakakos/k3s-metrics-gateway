@@ -48,20 +48,21 @@
   },
   {
    "type": "energy",
-   "title": "Energy (native readings)",
-   "description": "Power and energy of every node exactly as the hardware reports it, from the gateway's /energy endpoints: RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU watts (native), smart plugs (plugs) or estimates for nodes without a native source (estimates, derived layer). Metric names and units are kept; labels add node, exporter, unit and quality (measured | estimated).",
+   "title": "Energy (native, plugs, Netdata, estimates)",
+   "description": "Power and energy of every node from the gateway's /energy endpoints. layer=native: values exactly as the hardware reports them (RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU watts, Netdata power charts); plugs: smart plugs; estimates: nodes without a native source (derived layer, needs ENERGY_DERIVED=true on the gateway); netdata: the Netdata agents found per node (up, power series, used as source). Metric names and units are kept; labels add node, exporter, unit and quality (measured | estimated).",
    "endpoint": "/energy/metrics",
    "default_interval": "30s",
    "params": {
     "layer": {
      "type": "string",
      "default": "native",
-     "description": "Which readings: native, plugs or estimates",
+     "description": "Which readings: native, plugs, estimates or netdata",
      "required": false,
      "enum": [
       "native",
       "plugs",
-      "estimates"
+      "estimates",
+      "netdata"
      ]
     },
     "node": {
@@ -77,7 +78,11 @@
      "required": false
     }
    },
-   "outputs": []
+   "outputs": [
+    "netdata_agent_up",
+    "netdata_agent_power_series",
+    "netdata_agent_used_as_source"
+   ]
   },
   {
    "type": "events",
@@ -765,6 +770,14 @@
     "params": {
      "layer": "estimates"
     }
+   },
+   {
+    "id": "energy-netdata",
+    "type": "energy",
+    "interval": "2m",
+    "params": {
+     "layer": "netdata"
+    }
    }
   ]
  },
@@ -1169,6 +1182,14 @@
     "available": true
    },
    {
+    "id": "energy_netdata",
+    "path": "/energy/netdata",
+    "source": "core",
+    "description": "Detected Netdata agents and the power/energy charts they expose (NETDATA=auto|always|off)",
+    "url": "http://swch-metrics-gateway.swarm-system.svc.cluster.local:8000/energy/netdata",
+    "available": true
+   },
+   {
     "id": "energy_estimates",
     "path": "/energy/estimates",
     "source": "energy_derived",
@@ -1193,7 +1214,7 @@
     "available": true
    }
   ],
-  "hash": "cae77e73b1b307c1",
+  "hash": "e2c4f9eec055d2c6",
   "updated_at": "2026-01-01T00:00:00+00:00"
  },
  "clusters": [

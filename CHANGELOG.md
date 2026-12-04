@@ -1,6 +1,48 @@
 # Changelog
 
-## Unreleased
+## 0.5.0: Cloud Energy estimates, devices and ARM, Netdata
+Release notes and short deploy: [docs/release-0.5.0.md](docs/release-0.5.0.md).
+
+- **swch-vm-power** (`energy/derived/21-vm-power.yaml`, image `ghcr.io/georgegeorgakakos/swch-vm-power`): Green
+  Coding's Cloud Energy model (XGBoost trained on SPECpower, MIT, pinned commit) for k3s nodes without a power
+  sensor. It identifies the host CPU from `/proc/cpuinfo` in Cloud Energy's CPU data (or ConfigMap
+  `swch-vm-power-hosts`), predicts host power and takes the VM's share (vCPUs / host threads). Metrics
+  `cloud_energy_*`; writes no value when the host is unknown (`status="needs-host-spec"`).
+- Gateway: `/energy/estimates` passes `cloud_energy_*` through with `method="cloud-energy-xgboost"` and uses
+  CCF only for VM nodes without it. `?format=prometheus` now carries the `method` label.
+- `energy/scripts/deploy-energy.sh`: deploys the native layer, estimates and swch-vm-power on one cluster from the
+  release tag, waits for each part and prints the method and value per node. Guide: `docs/deploy-energy-0.5.0.md`;
+  host descriptions template `energy/derived/hosts.example.yaml`.
+- `upgrade-hostB.sh`: `ENERGY_ESTIMATES=on` enables the energy-estimates collector; `OPTIMUSDB_URL` and
+  `TRUST_CLUSTER` overrides now reach the config update (they were passed as literal text).
+- **Devices and ARM.** PowerJoular sidecar image (PowerJoular 2.0.0, Joular Core 0.1.1, CPU Load 0.1.0, built
+  from source, linux/arm64) is now built by the release workflow as `powerjoular-sidecar:<version>`; `20-powerjoular.yaml`
+  points to it and runs privileged so PowerJoular can read `/proc/device-tree/model`. `deploy-energy.sh` deploys it
+  on nodes labelled `energy-board=rpi`. CCF fallback uses CCF's Graviton coefficients (0.4743 / 1.6930 W per vCPU)
+  for ARM nodes and labels every estimate with `arch` and `coefficients`. swch-vm-power names the ARM core
+  (implementer / part) when `/proc/cpuinfo` has no model name. Guide: `docs/energy-devices-and-arm.md`.
+- **Netdata** (`gateway/netdata.py`): the gateway detects Netdata agents per node (Helm child pods
+  `app=netdata,role=child`, pods annotated `swarmchestrate.eu/netdata=true`, and host agents on
+  `<node IP>:19999`, checked with `/api/v1/info`), reads `/api/v1/allmetrics?format=json` and keeps the charts
+  whose units are power or energy (W, mW, kW, J, kJ, Wh, kWh) as `netdata_<context>_<unit>`, measured,
+  unchanged. `NETDATA=auto` (default) uses Netdata only on nodes without another native source, `always` on every
+  node where it has power charts, `off` disables it. New `GET /energy/netdata`; `netdata` in `/capabilities`
+  and `/energy/sources`. Optional install `energy/optional/netdata-helmchart.yaml` (`deploy-energy.sh
+  NETDATA_INSTALL=yes`); `energy-host.sh` and `energy-cluster.sh` show what Netdata provides.
+- Client: energy collector `layer: netdata` (`/energy/netdata`): `netdata_agent_up`, `netdata_agent_power_series`,
+  `netdata_agent_used_as_source` per agent; default collector `energy-netdata` (2 min), added by
+  `upgrade-hostB.sh`. Collector type renamed *Energy (native, plugs, Netdata, estimates)*. UI demo shows energy
+  samples (Netdata on the edge node, Cloud Energy on the VMs, the agent list).
+- `upgrade-hostA.sh` sets `ENERGY_DERIVED=true` on the gateway (override `ENERGY_DERIVED=false`) and checks
+  `/energy/estimates`; before, the `energy-estimates` collector failed with HTTP 409 on gateways left at `false`.
+- `docs/energy-e2e.md`: end-to-end guide (once per cluster, automatic per node for VM / bare metal / Pi /
+  Jetson / ARM, path to EMS, one-time manual actions, checks, Netdata detection and use).
+- Release workflow builds and pushes the swch-vm-power image (amd64, arm64); CI builds it and checks that it
+  starts and writes its metrics.
+- `docs/energy-estimates.md`: the exact estimate calculation (inputs, coefficients, worked example, check by
+  hand), why cloud VMs have no native power reading, and a comparison of ready-made alternatives.
+- `upgrade-hostA.sh` finds the registration token itself: argument, `$REGISTRATION_TOKEN`, the existing Secret
+  on host A, or host B over SSH (`HOSTB_SSH=user@host`). Upgrades no longer need the token typed in.
 - Fix CI: `tests/test_multicluster.py` and `tests/test_trust.py` imported `tests.test_client`, which only works with
   `python -m pytest`; CI runs `pytest` (failing since 0.3.0). They now import `test_client`.
 - `docs/metrics-raw-and-calculated.md`: how to read every metric raw (k3s), through the gateway and in the UI, and

@@ -2,6 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # DERIVED layer, optional. Apply after energy/manifests, and set ENERGY_DERIVED=true on the
 # gateway (render_manifest.py --energy-derived) to expose /energy/estimates.
-# The cloud-VM estimate needs no pod: the gateway computes it from metrics-server data.
+# 21-vm-power: Cloud Energy model for nodes in VMs. Without it, the gateway falls back to its CCF
+# estimate from metrics-server data (no pod needed).
 resources:
   - 20-powerjoular.yaml
+  - 21-vm-power.yaml

@@ -17,7 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def docs(folder: Path) -> list[str]:
     out = []
-    for f in sorted(folder.glob("*.yaml")):
+    kust = folder / "kustomization.yaml"
+    # the resources listed in kustomization.yaml, in that order (other YAML in the folder, e.g. examples, is not bundled)
+    names = (yaml.safe_load(kust.read_text()) or {}).get("resources") if kust.exists() else None
+    files = [folder / n for n in names] if names else sorted(folder.glob("*.yaml"))
+    for f in files:
         if f.name == "kustomization.yaml":
             continue
         text = f.read_text()

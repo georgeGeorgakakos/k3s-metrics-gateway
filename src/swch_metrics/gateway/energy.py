@@ -25,6 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 import requests
+
+from . import netdata as _netdata
 import yaml
 from prometheus_client.parser import text_string_to_metric_families
 
@@ -56,7 +58,10 @@ NATIVE_PREFIXES: tuple[str, ...] = tuple(p for p in os.getenv("ENERGY_NATIVE_PRE
     "nvidia_smi_power_draw_watts",   # GPU power, watts (NVML)
     "energy_power_source_info",      # what the energy-probe detected on the node
 ))).split(",") if p)
-DERIVED_PREFIXES: tuple[str, ...] = ("powerjoular_",)
+# Estimates made by ready-made tools on the node, passed through like native readings but only via
+# /energy/estimates: PowerJoular (Raspberry Pi 4 and older), Cloud Energy (swch-vm-power, nodes in VMs).
+DERIVED_PREFIXES: tuple[str, ...] = ("powerjoular_", "cloud_energy_")
+CLOUD_ENERGY_POWER = "cloud_energy_power_watts"
 
 # Units are read from the metric name (Prometheus naming convention), never computed.
 _UNITS = (("_joules_total", "J"), ("_joules", "J"), ("_watts", "W"), ("_watt", "W"),
@@ -69,6 +74,11 @@ CCF_VCPU_WATTS: dict[str, tuple[float, float]] = {
     "aws": (0.74, 3.5), "azure": (0.78, 3.76), "gce": (0.71, 4.26), "gcp": (0.71, 4.26),
 }
 CCF_MEMORY_W_PER_GB = 0.392
+# ARM nodes (kubernetes.io/arch arm64 / arm): CCF's "Graviton" / "Graviton2" row of coefficients-aws-use.csv
+# (cloud-carbon-coefficients). CCF has no ARM row for Azure or GCP, so it is used for every ARM node.
+# CCF gives Graviton the same values as AMD EPYC 2nd Gen.
+CCF_ARM_VCPU_WATTS: tuple[float, float] = (0.4743, 1.6930)
+ARM_ARCHES = ("arm64", "arm", "aarch64")
 
 http_get: Callable[..., Any] = requests.get   # replaced in tests
 
@@ -106,6 +116,7 @@ def exporter_pods(k) -> list[dict[str, Any]]:
 def node_sources(k) -> list[dict[str, Any]]:
     """Per node: what the energy-probe detected, and which exporters run there."""
     pods = exporter_pods(k)
+    nd_by_node = {a["node"]: a for a in _netdata.scan(k)["agents"]} if _netdata.enabled() else {}
     out = []
     for n in k.get("/api/v1/nodes")["items"]:
         md = n["metadata"]
@@ -119,9 +130,16 @@ def node_sources(k) -> list[dict[str, Any]]:
             "bmc" if info["bmc"] not in (None, "none") else None,
             "gpu" if info["gpu"] not in (None, "none") else None,
         ) if s]
+        nd = nd_by_node.get(md["name"])
+        if nd and nd["power_series"] and (_netdata.MODE == "always" or not native):
+            native.append("netdata")
         out.append({"node": md["name"], **info,
+                    "netdata": ({k_: nd[k_] for k_ in ("url", "via", "version", "power_series", "power_contexts")}
+                                if nd else None),
                     "provider": pid.split("://", 1)[0] if "://" in pid else None,
                     "instance_type": lbl.get("node.kubernetes.io/instance-type"),
+                    "arch": (n.get("status", {}).get("nodeInfo", {}).get("architecture")
+                             or lbl.get("kubernetes.io/arch")),
                     "native_sources": native,
                     "has_native_power": bool(native),
                     "exporters": sorted(p["exporter"] for p in pods if p["node"] == md["name"]),
@@ -171,7 +189,17 @@ def collect(k, prefixes: tuple[str, ...], quality: str, node: str | None = None,
             samples += s
             if err:
                 errors.append(err)
-    return {"namespace": ENERGY_NAMESPACE, "exporters": len(pods), "samples": samples, "errors": errors}
+    n_exp = len(pods)
+    # Netdata agents: native readings of nodes that use Netdata (see netdata.py for the mode)
+    if quality == "measured" and _netdata.enabled() and (not exporter or exporter == "netdata"):
+        use = {s_["node"] for s_ in node_sources(k) if "netdata" in s_["native_sources"]}
+        nd = _netdata.scan(k)
+        for s_ in nd["samples"]:
+            if s_["node"] in use and (not node or s_["node"] == node) and (not metric or s_["name"].startswith(metric)):
+                samples.append(s_)
+        n_exp += sum(1 for a in nd["agents"] if a["node"] in use and (not node or a["node"] == node))
+        errors += [e for e in nd["errors"] if e["node"] in use]
+    return {"namespace": ENERGY_NAMESPACE, "exporters": n_exp, "samples": samples, "errors": errors}
 
 
 def to_exposition(samples: list[dict[str, Any]]) -> str:
@@ -179,6 +207,8 @@ def to_exposition(samples: list[dict[str, Any]]) -> str:
     lines = []
     for s in samples:
         lbl = {**s["labels"], "node": s["node"] or "", "exporter": s["exporter"], "quality": s["quality"]}
+        if s.get("method"):
+            lbl["method"] = s["method"]
         body = ",".join('{}="{}"'.format(k, str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " "))
                         for k, v in sorted(lbl.items()))
         lines.append(f"{s['name']}{{{body}}} {s['value']!r}")
@@ -260,20 +290,31 @@ def read_plugs(k) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Derived layer: estimates for nodes without a native source                   #
 # --------------------------------------------------------------------------- #
-def _coeffs(provider: str | None) -> tuple[float, float, float]:
-    lo, hi = CCF_VCPU_WATTS.get((provider or "").lower(), CCF_VCPU_WATTS["aws"])
+def coefficient_set(provider: str | None, arch: str | None = None) -> str:
+    """Which CCF row is used: 'arm-graviton' for ARM nodes, else the provider ('aws' for unknown ones)."""
+    if (arch or "").lower() in ARM_ARCHES:
+        return "arm-graviton"
+    p = (provider or "").lower()
+    return p if p in CCF_VCPU_WATTS else "aws"
+
+
+def _coeffs(provider: str | None, arch: str | None = None) -> tuple[float, float, float]:
+    cs = coefficient_set(provider, arch)
+    lo, hi = CCF_ARM_VCPU_WATTS if cs == "arm-graviton" else CCF_VCPU_WATTS[cs]
     return (float(os.getenv("ENERGY_CCF_MIN_WATTS", lo)), float(os.getenv("ENERGY_CCF_MAX_WATTS", hi)),
             float(os.getenv("ENERGY_CCF_MEMORY_W_PER_GB", CCF_MEMORY_W_PER_GB)))
 
 
 def ccf_estimate(vcpus: float, cpu_utilization: float, memory_gb: float,
-                 provider: str | None) -> tuple[float, dict[str, Any]]:
+                 provider: str | None, arch: str | None = None) -> tuple[float, dict[str, Any]]:
     """Cloud Carbon Footprint linear model:
     W = vCPUs x (min + u x (max - min)) + memory_GB x W_per_GB."""
-    lo, hi, mem = _coeffs(provider)
+    lo, hi, mem = _coeffs(provider, arch)
     u = min(max(cpu_utilization, 0.0), 1.0)
     w = vcpus * (lo + u * (hi - lo)) + memory_gb * mem
-    return round(w, 3), {"min_w_per_vcpu": lo, "max_w_per_vcpu": hi, "memory_w_per_gb": mem}
+    custom = any(os.getenv(v) for v in ("ENERGY_CCF_MIN_WATTS", "ENERGY_CCF_MAX_WATTS"))
+    return round(w, 3), {"min_w_per_vcpu": lo, "max_w_per_vcpu": hi, "memory_w_per_gb": mem,
+                         "coefficients": "override" if custom else coefficient_set(provider, arch)}
 
 
 def estimates(k, nodes_usage: list[dict[str, Any]], node_capacity: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -289,15 +330,30 @@ def estimates(k, nodes_usage: list[dict[str, Any]], node_capacity: dict[str, dic
             if s["node"] in rpi:
                 out.append(dict(s, method="powerjoular"))
 
+    # Nodes in VMs: the Cloud Energy model (swch-vm-power DaemonSet) when it publishes a power value,
+    # otherwise the CCF linear model below. Its info series is passed through either way, so a
+    # node waiting for a host description (status="needs-host-spec") is visible.
+    modelled: set[str] = set()
+    vms = targets - rpi
+    if vms:
+        ce = collect(k, DERIVED_PREFIXES, "estimated", metric="cloud_energy_")
+        for s in ce["samples"]:
+            if s["node"] in vms:
+                out.append(dict(s, method="cloud-energy-xgboost"))
+                if s["name"] == CLOUD_ENERGY_POWER:
+                    modelled.add(s["node"])
+
     usage = {u["node"]: u for u in nodes_usage}
-    for n in sorted(targets - rpi):
+    for n in sorted(vms - modelled):
         u, cap = usage.get(n), node_capacity.get(n)
         if not u or not cap or not cap.get("vcpus"):
             continue
         util = (u["cpu_millicores"] or 0) / (cap["vcpus"] * 1000)
-        w, coeff = ccf_estimate(cap["vcpus"], util, cap.get("memory_gb") or 0, sources[n].get("provider"))
+        arch = sources[n].get("arch")
+        w, coeff = ccf_estimate(cap["vcpus"], util, cap.get("memory_gb") or 0, sources[n].get("provider"), arch)
         out.append({"node": n, "exporter": "gateway", "name": "energy_estimated_power_watts",
-                    "labels": {"provider": sources[n].get("provider") or "unknown"},
+                    "labels": {"provider": sources[n].get("provider") or "unknown", "arch": arch or "unknown",
+                               "coefficients": coeff["coefficients"]},
                     "value": w, "type": "gauge", "unit": "W", "quality": "estimated", "method": "ccf-linear",
                     "inputs": {"vcpus": cap["vcpus"], "cpu_utilization": round(util, 4),
                                "memory_gb": cap.get("memory_gb"), **coeff}})

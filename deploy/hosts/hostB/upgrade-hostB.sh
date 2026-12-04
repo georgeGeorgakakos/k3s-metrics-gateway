@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.4.0 (one sidecar, many gateways, energy collectors)
+# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.5.0 (one sidecar, many gateways, energy collectors)
 # and enable self-registration of gateways. Keeps the API key and UI password as they are.
 # Also enables the OptimusDB trust sink if it is not on yet (TRUST_NS=optimusddc to limit it to OptimusDB pods).
-# Run in /opt/iccs/Scripts/SetupK3sMetric:   bash upgrade-hostB.sh
+# Run in /opt/iccs/Scripts/SetupK3sMetric:   bash upgrade-hostB.sh   (ENERGY_ESTIMATES=on also enables the energy-estimates collector)
 # Prints the REGISTRATION TOKEN that every k3s host (incl. host A) needs.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=default; EMS=emsserver-ems-server
-VERSION="${VERSION:-0.4.0}"
+VERSION="${VERSION:-0.5.0}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 UI="${UI:-http://localhost/swch-metrics-ui}"
 PW="${PW:-$(grep ' UI_PASSWORD:' "$DIR/hostB-ems.yaml" 2>/dev/null | awk '{print $2}')}"
@@ -37,7 +37,7 @@ done
 [ "$V" = "$VERSION" ] && echo "  ✓ sidecar v$V" || die "sidecar not answering with v$VERSION (got '${V:-nothing}')"
 
 echo "== 4/5 OptimusDB trust sink + collectors it needs (skipped if already enabled)"
-UI="$UI" PW="$PW" TRUST_NS="${TRUST_NS:-}" python3 - <<'PY' || echo "  ✗ config update failed (enable it in the UI: Sinks -> optimusdb-trust)"
+UI="$UI" PW="$PW" TRUST_NS="${TRUST_NS:-}" OPTIMUSDB_URL="${OPTIMUSDB_URL:-}" TRUST_CLUSTER="${TRUST_CLUSTER:-}" ENERGY_ESTIMATES="${ENERGY_ESTIMATES:-}" python3 - <<'PY' || echo "  ✗ config update failed (enable it in the UI: Sinks -> optimusdb-trust)"
 import base64, json, os, urllib.request
 UI, PW = os.environ["UI"], os.environ["PW"]
 H = {"Authorization": "Basic " + base64.b64encode(f"admin:{PW}".encode()).decode(), "Content-Type": "application/json"}
@@ -53,9 +53,9 @@ if sk is None:
 if not sk.get("enabled"):
     sk["enabled"], changed = True, True
     o = sk.setdefault("options", {})
-    o.setdefault("url", "${OPTIMUSDB_URL:-http://193.225.250.240/optimusdb1}")
+    o.setdefault("url", os.environ.get("OPTIMUSDB_URL") or "http://193.225.250.240/optimusdb1")
     o.setdefault("context", "swarmkb"); o.setdefault("dstype", "kbtrust")
-    o.setdefault("cluster", "${TRUST_CLUSTER:-epm-server}"); o.setdefault("flush_interval", "60s")
+    o.setdefault("cluster", os.environ.get("TRUST_CLUSTER") or "epm-server"); o.setdefault("flush_interval", "60s")
     o.setdefault("state_path", "/data/trust-state.json")
     if os.environ.get("TRUST_NS"):
         o["namespaces"] = [n for n in os.environ["TRUST_NS"].split(",") if n]
@@ -64,15 +64,21 @@ for c in cfg.setdefault("collectors", []):
         c["metrics"].append("pod_running"); changed = True
 if not any(c.get("type") == "apiserver_health" for c in cfg["collectors"]):
     cfg["collectors"].append({"id": "control-plane", "type": "apiserver_health", "interval": "30s"}); changed = True
-# energy collectors (energy/README.md): native + plugs on, estimates off; only if this sidecar has the type (0.4.0+)
+# energy collectors (energy/README.md): native + plugs + netdata on, estimates off; only if this sidecar has the type (0.4.0+)
 have = {c.get("id") for c in cfg["collectors"]}
 types = {t.get("type") for t in call("GET", "/api/collector-types")}
 for c in () if "energy" not in types else ({"id": "energy-native", "type": "energy", "interval": "30s", "params": {"layer": "native"}},
           {"id": "energy-plugs", "type": "energy", "interval": "30s", "params": {"layer": "plugs"}},
           {"id": "energy-estimates", "type": "energy", "interval": "60s", "enabled": False,
-           "params": {"layer": "estimates"}}):
+           "params": {"layer": "estimates"}},
+          {"id": "energy-netdata", "type": "energy", "interval": "2m", "params": {"layer": "netdata"}}):
     if c["id"] not in have:
         cfg["collectors"].append(c); changed = True
+# ENERGY_ESTIMATES=on: switch the energy-estimates collector on (estimates must be enabled on the gateways)
+if os.environ.get("ENERGY_ESTIMATES", "").lower() in ("1", "on", "true", "yes"):
+    for c in cfg["collectors"]:
+        if c.get("id") == "energy-estimates" and c.get("enabled") is False:
+            c["enabled"] = True; changed = True; print("  ✓ energy-estimates collector enabled")
 if changed:
     call("PUT", "/api/config", {"config": cfg}); print("  ✓ trust sink enabled (OptimusDB kbtrust), pod_running, control-plane and energy collectors")
 else:

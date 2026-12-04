@@ -25,6 +25,9 @@ Environment:
   REGISTER_INTERVAL     seconds between registration heartbeats (default 300)
   ENERGY_NAMESPACE      namespace of the energy exporters (default swch-energy, see energy/)
   ENERGY_DERIVED        enable /energy/estimates for nodes without a native source (default false)
+  NETDATA               auto (default: Netdata only where no other native source) | always | off
+  NETDATA_SELECTOR      label selector of Netdata pods (default app=netdata,role=child); NETDATA_PORT (19999);
+                        NETDATA_PROBE_NODES (true: also ask <node IP>:19999 for a host-installed agent)
   ENERGY_PLUGS_CONFIGMAP  ConfigMap listing smart plugs (default swch-energy-plugs)
 """
 from __future__ import annotations
@@ -222,6 +225,7 @@ def capabilities():
             res["prometheus"] = f"unavailable ({type(e).__name__})"
     else:
         res["prometheus"] = "not configured (set PROMETHEUS_URL)"
+    res["netdata"] = _energy._netdata.MODE
     try:
         n_exp = len(_energy.exporter_pods(k8s()))
         res["energy exporters"] = True if n_exp else f"none running in namespace {_energy.ENERGY_NAMESPACE}"
@@ -583,6 +587,17 @@ def energy_metrics(node: Optional[str] = None, exporter: Optional[str] = None,
     if format == "prometheus":
         return PlainTextResponse(_energy.to_exposition(res["samples"]))
     return res
+
+
+@app.get("/energy/netdata", tags=["energy"],
+         summary="Netdata agents found per node (Helm child pods or host agents) and their power / energy charts")
+def energy_netdata(refresh: bool = False):
+    from . import netdata as _nd
+    res = _nd.scan(k8s(), refresh=refresh)
+    used = {s["node"] for s in _energy.node_sources(k8s()) if "netdata" in s["native_sources"]}
+    return {"mode": res["mode"], "selector": _nd.SELECTOR, "port": _nd.PORT, "probe_nodes": _nd.PROBE_NODES,
+            "agents": [{**a, "used_as_native_source": a["node"] in used} for a in res["agents"]],
+            "errors": res["errors"]}
 
 
 @app.get("/energy/plugs", tags=["energy"],

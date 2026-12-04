@@ -130,3 +130,17 @@ def _env(monkeypatch, tmp_path):
     monkeypatch.setenv("CONFIG_SAVED_PATH", str(tmp_path / "saved.yaml"))
     for v in ("API_KEY", "SWARM_ID", "GATEWAY_URL"):
         monkeypatch.delenv(v, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_netdata_network(monkeypatch):
+    """No test reaches a real Netdata agent: every Netdata request fails unless a test patches http_get."""
+    from swch_metrics.gateway import netdata as ND
+
+    def refuse(*a, **kw):
+        raise ConnectionError("no Netdata in tests")
+
+    monkeypatch.setattr(ND, "http_get", refuse)
+    ND.reset_cache()
+    yield
+    ND.reset_cache()

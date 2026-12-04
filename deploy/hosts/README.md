@@ -9,7 +9,7 @@ stay on the hosts (`hostA-gateway.yaml`, `hostB-ems.yaml`, Secret `swch-metrics-
 | Host | Folder on the host | Files | Command |
 |------|--------------------|-------|---------|
 | **Host B** · EMS · `193.225.251.34` | `/opt/iccs/Scripts/SetupK3sMetric` (next to `hostB-ems.yaml`) | [`hostB/upgrade-hostB.sh`](hostB/upgrade-hostB.sh), [`hostB/hostB-ems-sidecar-patch.yaml`](hostB/hostB-ems-sidecar-patch.yaml), [`hostB/check-trust.sh`](hostB/check-trust.sh), plus [`../onboard/e2e-check.sh`](../onboard/e2e-check.sh), [`../onboard/make-autoregister-manifest.sh`](../onboard/make-autoregister-manifest.sh) and [`../onboard/kbtrust-query.sh`](../onboard/kbtrust-query.sh) | `TRUST_NS=optimusddc bash upgrade-hostB.sh` → prints the **registration token** |
-| **Host A** · k3s + OptimusDB · `193.225.250.240` | `/opt/iccs/Scripts/SetupK3sMetric` (next to `hostA-gateway.yaml`) | [`hostA/upgrade-hostA.sh`](hostA/upgrade-hostA.sh) | `bash upgrade-hostA.sh <token>` |
+| **Host A** · k3s + OptimusDB · `193.225.250.240` | `/opt/iccs/Scripts/SetupK3sMetric` (next to `hostA-gateway.yaml`) | [`hostA/upgrade-hostA.sh`](hostA/upgrade-hostA.sh) | `bash upgrade-hostA.sh` (token from its own Secret; `<token>` or `HOSTB_SSH=user@hostB` on first install) |
 
 Order: **host B first** (it creates the token), then host A, then on host B `bash e2e-check.sh epm-server`.
 

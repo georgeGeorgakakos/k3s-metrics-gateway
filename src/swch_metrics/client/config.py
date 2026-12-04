@@ -232,6 +232,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         {"id": "energy-plugs", "type": "energy", "interval": "30s", "params": {"layer": "plugs"}},
         {"id": "energy-estimates", "type": "energy", "interval": "60s", "enabled": False,
          "params": {"layer": "estimates"}},
+        {"id": "energy-netdata", "type": "energy", "interval": "2m", "params": {"layer": "netdata"}},
     ],
 }
 

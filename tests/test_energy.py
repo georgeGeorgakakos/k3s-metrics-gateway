@@ -235,6 +235,14 @@ GW_ENERGY = {
          "value": 11.85, "unit": "W", "quality": "estimated", "method": "ccf-linear"}]},
 }
 
+GW_ENERGY["/energy/netdata"] = {
+    "mode": "auto", "selector": "app=netdata,role=child", "port": 19999, "probe_nodes": True, "errors": [],
+    "agents": [
+        {"node": "jetson-1", "url": "http://10.0.0.7:19999", "via": "helm-pod", "version": "v2.6.3",
+         "power_series": 3, "power_contexts": ["sensors.power"], "error": None, "used_as_native_source": True},
+        {"node": "x86-1", "url": "http://10.0.0.5:19999", "via": "host-probe", "version": "v2.6.3",
+         "power_series": 0, "power_contexts": [], "error": "timeout", "used_as_native_source": False}]}
+
 
 def _handler(request: httpx.Request) -> httpx.Response:
     if request.url.path in GW_ENERGY:
@@ -270,7 +278,106 @@ def test_energy_collector_estimates_and_filters(monkeypatch):
     assert [x.metric for x in s] == ["swch_k3s_pi_pmic_rail_amps"]
 
 
+def test_energy_collector_netdata_layer(monkeypatch):
+    monkeypatch.setattr(GatewayClient, "transport", httpx.MockTransport(_handler))
+    col, s = _collect({"layer": "netdata"})
+    assert col.path() == "/energy/netdata" and col.query() == {}
+    v = {(x.metric.removeprefix("swch_k3s_"), x.labels["node"]): x for x in s}
+    assert v[("netdata_agent_up", "jetson-1")].value == 1 and v[("netdata_agent_up", "x86-1")].value == 0
+    assert v[("netdata_agent_power_series", "jetson-1")].value == 3
+    assert v[("netdata_agent_used_as_source", "jetson-1")].value == 1
+    assert v[("netdata_agent_used_as_source", "x86-1")].value == 0
+    j = v[("netdata_agent_up", "jetson-1")]
+    assert j.labels["via"] == "helm-pod" and j.labels["mode"] == "auto" and j.instance == "jetson-1"
+    _, s = _collect({"layer": "netdata", "node": "x86-1"})
+    assert {x.labels["node"] for x in s} == {"x86-1"}
+
+
 def test_default_config_has_energy_collectors():
     ids = {c["id"]: c for c in C.DEFAULT_CONFIG["collectors"]}
+    assert ids["energy-netdata"]["params"]["layer"] == "netdata"
     assert ids["energy-native"]["params"]["layer"] == "native"
     assert ids["energy-estimates"]["enabled"] is False
+
+
+# ------------------------------------------------------------------ Cloud Energy (swch-vm-power)
+CE_TEXT = """# TYPE cloud_energy_info gauge
+cloud_energy_info{status="ok",host_cpu="xeon gold 6230r",host_source="spec-sheet",chips="2",threads="104",vcpus="4",vhost_ratio="0.038462",model="cloud-energy-xgboost"} 1
+# TYPE cloud_energy_power_watts gauge
+cloud_energy_power_watts 9.123
+# TYPE cloud_energy_host_power_watts gauge
+cloud_energy_host_power_watts 237.2
+# TYPE cloud_energy_joules_total counter
+cloud_energy_joules_total 5000.5
+"""
+CE_NEEDS_SPEC = """# TYPE cloud_energy_info gauge
+cloud_energy_info{status="needs-host-spec",host_cpu="xeon",host_source="unmatched",vcpus="2"} 1
+"""
+
+
+def test_estimates_prefer_cloud_energy_over_ccf(monkeypatch, k):
+    k.objects["/api/v1/nodes"] = {"items": NODES + [node("vm-2"), node("vm-3", cpu="2", mem="4Gi")]}
+    k.objects[f"/api/v1/namespaces/{E.ENERGY_NAMESPACE}/pods"] = {"items": PODS["items"] + [
+        pod("ne-vm2", "vm-2", "node-exporter", "10.42.0.20", 9100),
+        pod("ne-vm3", "vm-3", "node-exporter", "10.42.0.21", 9100)]}
+    k.objects["/apis/metrics.k8s.io/v1beta1/nodes"] = {"items": [
+        {"metadata": {"name": n}, "usage": {"cpu": "1", "memory": "1Gi"}} for n in ("vm-1", "vm-2", "vm-3")]}
+    text = {**TEXT, "10.42.0.20:9100": CE_TEXT, "10.42.0.21:9100": CE_NEEDS_SPEC}
+
+    def http_get(url, timeout=None):
+        hostport = url.split("//", 1)[1].split("/", 1)[0]
+        return R(text=text[hostport]) if hostport in text else fake_http_get(url, timeout)
+
+    monkeypatch.setenv("ENERGY_DERIVED", "true")
+    monkeypatch.setenv("TOPOLOGY_ENABLED", "false")
+    monkeypatch.setenv("ATTACH_EMS_SIDECAR", "false")
+    monkeypatch.setattr(A, "k8s", lambda: k)
+    monkeypatch.setattr(A, "API_KEY", None)
+    monkeypatch.setattr(E, "http_get", http_get)
+    with TestClient(A.app) as c:
+        r = c.get("/energy/estimates").json()
+        prom = c.get("/energy/estimates?format=prometheus").text
+    by = {(x["node"], x["name"]): x for x in r["samples"]}
+    # vm-2: the model's value is passed through unchanged, and CCF is not computed for it
+    p = by[("vm-2", "cloud_energy_power_watts")]
+    assert p["value"] == 9.123 and p["unit"] == "W" and p["method"] == "cloud-energy-xgboost"
+    assert p["quality"] == "estimated"
+    assert by[("vm-2", "cloud_energy_joules_total")]["unit"] == "J"
+    assert by[("vm-2", "cloud_energy_info")]["labels"]["host_cpu"] == "xeon gold 6230r"
+    assert ("vm-2", "energy_estimated_power_watts") not in by
+    # vm-3: host not identified -> info only, CCF fallback
+    assert by[("vm-3", "cloud_energy_info")]["labels"]["status"] == "needs-host-spec"
+    assert by[("vm-3", "energy_estimated_power_watts")]["method"] == "ccf-linear"
+    # vm-1 (no exporter answering) still gets CCF
+    assert by[("vm-1", "energy_estimated_power_watts")]["method"] == "ccf-linear"
+    assert 'cloud_energy_power_watts{' in prom and 'method="cloud-energy-xgboost"' in prom
+
+
+def test_cloud_energy_is_not_native(client, k, monkeypatch):
+    assert not any(p.startswith("cloud_energy") for p in E.NATIVE_PREFIXES)
+    assert "cloud_energy_" in E.DERIVED_PREFIXES
+
+
+def test_ccf_arm_nodes_use_graviton_coefficients(monkeypatch, k):
+    arm = node("arm-vm", {"kubernetes.io/arch": "arm64"}, provider="aws:///eu-west-1a/i-2")
+    arm["status"].setdefault("nodeInfo", {})["architecture"] = "arm64"
+    k.objects["/api/v1/nodes"] = {"items": NODES + [arm]}
+    k.objects["/apis/metrics.k8s.io/v1beta1/nodes"] = {"items": [
+        {"metadata": {"name": n}, "usage": {"cpu": "2", "memory": "1Gi"}} for n in ("vm-1", "arm-vm")]}
+    monkeypatch.setenv("ENERGY_DERIVED", "true")
+    monkeypatch.setenv("TOPOLOGY_ENABLED", "false")
+    monkeypatch.setenv("ATTACH_EMS_SIDECAR", "false")
+    monkeypatch.setattr(A, "k8s", lambda: k)
+    monkeypatch.setattr(A, "API_KEY", None)
+    monkeypatch.setattr(E, "http_get", fake_http_get)
+    with TestClient(A.app) as c:
+        r = c.get("/energy/estimates").json()
+    by = {x["node"]: x for x in r["samples"] if x["name"] == "energy_estimated_power_watts"}
+    a = by["arm-vm"]
+    expected = 4 * (0.4743 + 0.5 * (1.6930 - 0.4743)) + (8 * 2**30 / 1e9) * 0.392
+    assert a["value"] == pytest.approx(expected, abs=1e-3)
+    assert a["labels"]["arch"] == "arm64" and a["labels"]["coefficients"] == "arm-graviton"
+    assert a["inputs"]["coefficients"] == "arm-graviton"
+    assert by["vm-1"]["labels"]["coefficients"] == "aws"
+    assert E.coefficient_set("k3s", "amd64") == "aws" and E.coefficient_set("azure", None) == "azure"
+    assert E.coefficient_set("gce", "arm64") == "arm-graviton"

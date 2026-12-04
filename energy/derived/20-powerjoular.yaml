@@ -3,7 +3,8 @@
 # models and writes powerjoular_* gauges into the node_exporter textfile folder. The gateway
 # serves them only through /energy/estimates (ENERGY_DERIVED=true), labelled quality="estimated".
 # Prefer a smart plug (07-smart-plugs.yaml) when you need a measured value for these boards.
-# Image: build it from images/powerjoular-sidecar (see README) and set the tag below.
+# Image: built by the release workflow from images/powerjoular-sidecar (PowerJoular 2.0.0, linux/arm64).
+# Needs a 64-bit OS on the Pi (Raspberry Pi OS 64-bit, Ubuntu arm64): NFD and the other images are arm64.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -31,16 +32,16 @@ spec:
         - operator: Exists
       containers:
         - name: powerjoular
-          image: ghcr.io/OWNER/powerjoular-sidecar:2.0.0   # <-- set to your pushed image
+          image: ghcr.io/georgegeorgakakos/powerjoular-sidecar:0.5.0
           env:
             - {name: OUT, value: /textfile/powerjoular.prom}
             - {name: INTERVAL, value: "5"}
           securityContext:
+            # privileged only so that /proc/device-tree/model is visible: PowerJoular reads it to pick the
+            # power model of the Pi model, and the container runtime masks /sys/firmware in normal containers.
+            privileged: true
             runAsUser: 0
-            allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 100m, memory: 64Mi}

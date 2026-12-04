@@ -57,7 +57,7 @@ Short version, per host: [deploy/README.md](../deploy/README.md).
 Generated on host B and **not in the repository** (they hold keys): `swch-metrics-gateway-autoregister.yaml` and
 `fleet-api-key`, written by `make-autoregister-manifest.sh` into `/opt/iccs/Scripts/SetupK3sMetric/`.
 
-Get the scripts onto host B (always from `main`; the image version is set by `VERSION`, default `0.4.0`):
+Get the scripts onto host B (always from `main`; the image version is set by `VERSION`, default `0.5.0`):
 
 ```bash
 cd /opt/iccs/Scripts/SetupK3sMetric
@@ -76,13 +76,13 @@ sudo chmod +x *.sh
 | 2 | k3s **Traefik** ingress enabled (k3s default; not installed with `--disable traefik`) | `sudo k3s kubectl get crd ingressroutes.traefik.io` |
 | 3 | **Inbound** TCP 80 from host B (193.225.251.34) | on host B: `curl -I http://<new-ip>/` → any HTTP answer (404 before onboarding) |
 | 4 | **Outbound** TCP 80 to host B | `curl -s -o /dev/null -w '%{http_code}' http://193.225.251.34/swch-metrics-ui/api/register` → `405` |
-| 5 | Outbound HTTPS to `ghcr.io` to pull the image (air-gapped: import it, see below) | `sudo k3s crictl pull ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.4.0` |
+| 5 | Outbound HTTPS to `ghcr.io` to pull the image (air-gapped: import it, see below) | `sudo k3s crictl pull ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.5.0` |
 | 6 | **Unique cluster name**: the hostname (zero-touch) or `CLUSTER_NAME` (one command), lowercase | `hostname` |
 | 7 | The IP that host B uses to reach the host is a node IP, or is given with `--node-external-ip` / `PUBLIC_HOST` | `hostname -I`; `sudo k3s kubectl get node -o wide` |
 | 8 | ~100 MiB RAM, 0.05 CPU for the gateway | — |
 
-Air-gapped host: on a machine with internet `docker pull ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.4.0 &&
-docker save ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.4.0 -o gw.tar`, copy `gw.tar`, then
+Air-gapped host: on a machine with internet `docker pull ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.5.0 &&
+docker save ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.5.0 -o gw.tar`, copy `gw.tar`, then
 `sudo k3s ctr images import gw.tar`.
 
 ---

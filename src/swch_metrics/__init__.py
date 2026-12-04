@@ -1,3 +1,3 @@
 """Swarmchestrate k3s metrics gateway and EMS sidecar client."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

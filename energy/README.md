@@ -12,7 +12,10 @@ There are two layers, and they are never mixed:
 | Layer | What | Where | Label |
 |---|---|---|---|
 | **Native** (default) | Values exactly as the hardware or its vendor tool reports them: RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU watts, smart-plug watts. No calculation anywhere. | `GET /energy/metrics`, `GET /energy/plugs` | `quality="measured"` |
-| **Derived** (optional) | Estimates for nodes that have **no** native source: PowerJoular's model on Raspberry Pi 4 and older, the Cloud Carbon Footprint model on VMs. | `GET /energy/estimates` (needs `ENERGY_DERIVED=true`) | `quality="estimated"`, `method=…` |
+| **Derived** (optional) | Estimates for nodes that have **no** native source: on VMs the Cloud Energy model (XGBoost on SPECpower, `swch-vm-power`), with the Cloud Carbon Footprint model as fallback; PowerJoular on Raspberry Pi 4 and older. | `GET /energy/estimates` (needs `ENERGY_DERIVED=true`) | `quality="estimated"`, `method=…` |
+
+Full description of the estimates, why VMs have no native source, and ready-made alternatives: [docs/energy-estimates.md](../docs/energy-estimates.md).
+End to end (once per cluster, automatic per node, path to EMS): [docs/energy-e2e.md](../docs/energy-e2e.md).
 
 Nodes with a native source are never estimated. Watts from RAPL counters, sums of rails and
 per-pod splits are left to the consumer (EMS) on purpose, so every number that leaves the cluster
@@ -32,7 +35,7 @@ comes straight from the hardware.
 | NVIDIA data-centre / desktop GPU | NVML (`nvidia-smi`) | nvidia-gpu-exporter (06) | `nvidia_smi_power_draw_watts` | W per GPU |
 | Any device behind a smart plug | Plug's own meter (Shelly Gen1/Gen2, Tasmota) | gateway reads the plug (07) | `smartplug_power_watts`, `smartplug_energy_watt_hours_total`, … | W, Wh / Wmin / kWh |
 | Raspberry Pi 4 / 3 / Zero | **none** | smart plug (07), or derived: PowerJoular (`derived/20`) | `powerjoular_total_power_watts` | W, *estimated* |
-| Cloud VM (EC2, Azure VM, GCE) | **none**: the hypervisor hides RAPL and there is no BMC access | derived: gateway, CCF model | `energy_estimated_power_watts` | W, *estimated* |
+| Cloud VM (EC2, Azure VM, GCE, OpenStack) | **none**: the hypervisor hides RAPL and there is no BMC access | derived: swch-vm-power, Cloud Energy model (`derived/21`); fallback: gateway, CCF model | `cloud_energy_power_watts`; fallback `energy_estimated_power_watts` | W, *estimated* |
 | On-prem VM | **none per VM** (the host's RAPL / BMC measure the whole host) | measure the hypervisor host instead | – | – |
 
 Every node also exposes `energy_power_source_info{source,board,gpu,bmc} 1`: what the energy-probe
@@ -105,9 +108,15 @@ energy/
 │   └── kustomization.yaml
 ├── derived/                       DERIVED layer (optional): kubectl apply -k energy/derived
 │   ├── 20-powerjoular.yaml        Raspberry Pi 4 and older
-│   ├── images/powerjoular-sidecar/  Dockerfile + entrypoint for that image
+│   ├── 21-vm-power.yaml           nodes in VMs: Cloud Energy model + per-node host description
+│   ├── hosts.example.yaml         host descriptions for swch-vm-power (masked / cloud / ARM CPUs)
+│   ├── images/powerjoular-sidecar/  PowerJoular 2.0.0 image (built by the release workflow, arm64)
+│   ├── images/vm-power/           swch-vm-power image (built by the release workflow)
 │   └── kustomization.yaml
+├── optional/
+│   └── netdata-helmchart.yaml     Netdata child agents (k3s Helm controller); deploy-energy.sh NETDATA_INSTALL=yes
 └── scripts/
+    ├── deploy-energy.sh           deploy native + estimates + Cloud Energy on one cluster and check it
     ├── energy-host.sh             every native reading of ONE host (run on the node)
     ├── energy-cluster.sh          every reading of the cluster through the gateway
     └── energy-ui.sh               the readings as the EMS sidecar / UI sees them
@@ -145,8 +154,8 @@ kubectl -n swarm-system set env deploy/swch-metrics-gateway ENERGY_NAMESPACE=swc
 ```
 
 **4. EMS sidecar (host B).** The default client config already has the collectors
-`energy-native` and `energy-plugs` (on) and `energy-estimates` (off). If the sidecar runs a config
-saved earlier from the UI, add them once (UI → **Collectors** → type *Energy (native readings)* →
+`energy-native`, `energy-plugs`, `energy-netdata` (on) and `energy-estimates` (off). If the sidecar runs a config
+saved earlier from the UI, add them once (`upgrade-hostB.sh` does it, or UI → **Collectors** → type *Energy* →
 **Add**, or paste into the config):
 
 ```yaml
@@ -154,11 +163,20 @@ collectors:
   - {id: energy-native, type: energy, interval: 30s, params: {layer: native}}
   - {id: energy-plugs, type: energy, interval: 30s, params: {layer: plugs}}
   - {id: energy-estimates, type: energy, interval: 60s, enabled: false, params: {layer: estimates}}
+  - {id: energy-netdata, type: energy, interval: 2m, params: {layer: netdata}}
 ```
 
-**5. Optional derived layer:** `kubectl apply -k energy/derived` (PowerJoular on Raspberry Pi 4,
-after building its image), set `ENERGY_DERIVED=true` on the gateway, and enable
-`energy-estimates` in the sidecar.
+`layer: netdata` reads `/energy/netdata` (gateway 0.5.0+) and sends, per Netdata agent, `netdata_agent_up` (1/0),
+`netdata_agent_power_series` (power/energy series it exposes) and `netdata_agent_used_as_source` (1/0), labelled
+`node`, `via`, `version`, `url`, `mode`. The Netdata readings themselves (`netdata_*`) arrive with `energy-native`.
+
+An `energy-estimates` error `HTTP 409 … set ENERGY_DERIVED=true on the gateway` means that gateway has the derived
+layer off: `upgrade-hostA.sh` (0.5.0) turns it on, or on a running gateway
+`sudo k3s kubectl -n swarm-system set env deploy/swch-metrics-gateway -c gateway ENERGY_DERIVED=true`.
+
+**5. Optional derived layer:** `sudo bash energy/scripts/deploy-energy.sh` (or `kubectl apply -k energy/derived`:
+PowerJoular on Raspberry Pi 4 and older, swch-vm-power on VMs), set `ENERGY_DERIVED=true` on the gateway, and
+enable `energy-estimates` in the sidecar.
 
 **6. Check:** `sh energy/scripts/energy-cluster.sh` (host A) and `sh energy/scripts/energy-ui.sh` (host B).
 
@@ -262,7 +280,7 @@ In the browser, at `http://<ems-host>/swch-metrics-ui/`:
   `swch_k3s_node_rapl_package_joules_total`, `swch_k3s_pi_pmic_rail_amps`,
   `swch_k3s_ipmi_dcmi_power_consumption_watts` or `swch_k3s_nvidia_smi_power_draw_watts`.
   Each line is one node, or one zone / rail / GPU of a node (`node/index`, `node/rail`).
-- **Samples:** collector `energy-native` (or `energy-plugs`, `energy-estimates`) shows exactly what
+- **Samples:** collector `energy-native` (or `energy-plugs`, `energy-estimates`, `energy-netdata`) shows exactly what
   is sent to EMS, with the labels `node`, `exporter`, `unit` and `quality`.
 - **Collectors:** run `energy-native` now, change its interval, or enable `energy-estimates`.
 - **Topology:** every node lists its `energy` block (power source, board, GPU, BMC), and the
@@ -293,22 +311,34 @@ sidecar's usual labels (`swarm_id`, `cluster`, …) plus `node`, `exporter`, `un
 | `GET /energy/sources` | – | Per node: `power_source`, `board`, `gpu`, `bmc`, `native_sources`, `has_native_power`, `provider`, `exporters` |
 | `GET /energy/metrics` | `node`, `exporter`, `metric` (name prefix), `format=json\|prometheus` | `{exporters, samples[], errors[]}`. Each sample has `node, exporter, name, labels, value, type, unit, quality` |
 | `GET /energy/plugs` | `format` | Smart-plug samples, same shape |
+| `GET /energy/netdata` | `refresh=true` (skip the 30 s cache) | Netdata agents found per node (`via`: helm-pod, annotation, host-probe), their power/energy charts and whether each is used as the node's native source |
 | `GET /energy/estimates` | `format` | Derived samples with `method` and `inputs`; HTTP 409 unless `ENERGY_DERIVED=true` |
 | `GET /capabilities` | – | Adds `"energy exporters": true` when exporters run |
 | `GET /topology` | – | Per node `energy{...}` and `metrics.energy`; endpoint catalog includes `/energy/*` |
 
 Gateway settings: `ENERGY_NAMESPACE` (default `swch-energy`), `ENERGY_DERIVED` (default `false`),
 `ENERGY_PLUGS_CONFIGMAP` (default `swch-energy-plugs`), `ENERGY_SCRAPE_TIMEOUT` (default `5` s),
-`ENERGY_NATIVE_PREFIXES` (comma-separated, overrides the metric families kept), and for the derived
+`ENERGY_NATIVE_PREFIXES` (comma-separated, overrides the metric families kept), Netdata
+(`NETDATA=auto|always|off`, `NETDATA_SELECTOR`, `NETDATA_PORT`, `NETDATA_PROBE_NODES`, `NETDATA_TIMEOUT`,
+`NETDATA_CACHE_SECONDS`; see [docs/energy-e2e.md §7](../docs/energy-e2e.md#7-netdata)), and for the derived
 layer `ENERGY_CCF_MIN_WATTS`, `ENERGY_CCF_MAX_WATTS`, `ENERGY_CCF_MEMORY_W_PER_GB`.
 
 ---
 
 ## Derived layer: how the estimates are made
 
-Used **only** for nodes where `has_native_power` is false.
+Used **only** for nodes where `has_native_power` is false. Every step, input and limit is in
+[docs/energy-estimates.md](../docs/energy-estimates.md).
 
-**Cloud / generic VM: Cloud Carbon Footprint linear model**, computed by the gateway from data it
+**Cloud / generic VM: Cloud Energy model (`swch-vm-power`, `derived/21-vm-power.yaml`).** Green
+Coding's XGBoost model trained on ~490 SPECpower servers predicts the *host's* wall power from its CPU
+(read from the VM's `/proc/cpuinfo` and looked up in Cloud Energy's CPU data, or set per node in
+ConfigMap `swch-vm-power-hosts`); the VM gets `host power at its load × vCPUs / host threads`.
+Metrics: `cloud_energy_power_watts`, `cloud_energy_joules_total`, `cloud_energy_info{…}`;
+`method="cloud-energy-xgboost"`. If the host CPU cannot be identified it writes no value and the
+gateway falls back to CCF.
+
+**Fallback: Cloud Carbon Footprint linear model**, computed by the gateway from data it
 already has (metrics-server CPU usage, node capacity, providerID):
 
 ```
@@ -324,8 +354,9 @@ relative comparisons, and run energy experiments on bare metal or `.metal` insta
 numbers must be measured.
 
 **Raspberry Pi 4 / 3 / Zero: PowerJoular**, whose research regression models turn CPU utilisation
-into CPU power. Build the image from `energy/derived/images/powerjoular-sidecar` and set it in
-`energy/derived/20-powerjoular.yaml`. A smart plug gives a measured value instead.
+into CPU power. The release workflow builds the image (`ghcr.io/georgegeorgakakos/powerjoular-sidecar`,
+linux/arm64) and `deploy-energy.sh` deploys it on nodes labelled `energy-board=rpi`. A smart plug gives a
+measured value instead. Every device and ARM case in detail: [docs/energy-devices-and-arm.md](../docs/energy-devices-and-arm.md).
 
 ---
 

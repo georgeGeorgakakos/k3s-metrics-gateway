@@ -43,3 +43,27 @@ jobs:
           context: .
           push: false
           tags: k3s-metrics-gateway:ci
+      - name: Build swch-vm-power image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: energy/derived/images/vm-power
+          push: false
+          load: true
+          tags: swch-vm-power:ci
+      - name: swch-vm-power trains the Cloud Energy model and writes its metrics
+        run: |
+          mkdir -p /tmp/tf && chmod 777 /tmp/tf
+          docker run -d --name vmp -e INTERVAL=2 -e NODE_NAME=ci -v /tmp/tf:/textfile swch-vm-power:ci
+          for i in $(seq 1 60); do [ -s /tmp/tf/cloud_energy.prom ] && break; sleep 2; done
+          docker logs vmp; cat /tmp/tf/cloud_energy.prom
+          docker rm -f vmp
+          grep -q '^cloud_energy_info{' /tmp/tf/cloud_energy.prom
+      - name: Build powerjoular-sidecar image (amd64, compile check only)
+        uses: docker/build-push-action@v6
+        with:
+          context: energy/derived/images/powerjoular-sidecar
+          push: false
+          load: true
+          tags: powerjoular-sidecar:ci
+      - name: powerjoular-sidecar contains the PowerJoular binary
+        run: docker run --rm --entrypoint /bin/sh powerjoular-sidecar:ci -c 'test -x /usr/local/bin/powerjoular && ls -l /usr/local/bin/powerjoular'

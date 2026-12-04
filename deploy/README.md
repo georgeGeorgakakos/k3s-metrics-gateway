@@ -60,8 +60,15 @@ bash e2e-check.sh epm-server                    # 3. any time: end-to-end check 
 ```bash
 cd /opt/iccs/Scripts/SetupK3sMetric
 sudo curl -fsSL https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/main/deploy/hosts/hostA/upgrade-hostA.sh -o upgrade-hostA.sh
-bash upgrade-hostA.sh <registration token from host B>
+bash upgrade-hostA.sh                              # upgrade: token read from this cluster's Secret
+bash upgrade-hostA.sh <registration token from host B>   # first install (or a new token)
+HOSTB_SSH=ubuntu@193.225.251.34 bash upgrade-hostA.sh    # first install, token read from host B over SSH
 ```
+
+The token is looked up in this order: argument, `$REGISTRATION_TOKEN`, Secret
+`swarm-system/swch-metrics-gateway-auth` on host A, host B over SSH (`HOSTB_SSH`, needs key login and
+passwordless `sudo` there). New hosts need no token at all: apply the manifest made by
+`make-autoregister-manifest.sh` on host B (below).
 
 ### Energy metrics on host A (or any k3s host)
 
@@ -77,6 +84,9 @@ sh energy-cluster.sh                                                  # labels, 
 ```
 
 The `/energy/*` endpoints need gateway and sidecar 0.4.0 or newer.
+
+**All in one (0.5.0):** `sudo bash deploy-energy.sh` deploys the native layer, the estimates and Cloud Energy
+(swch-vm-power) and prints the method and value per node. Step-by-step guide: [docs/deploy-energy-0.5.0.md](../docs/deploy-energy-0.5.0.md).
 
 ## New k3s host (host C, D, …)
 
@@ -121,7 +131,7 @@ See [docs/query-kbtrust.md](../docs/query-kbtrust.md).
 | [`ems/`](ems/) | manual EMS sidecar patch (generated) |
 | [`examples/`](examples/) | client configurations and the cluster-builder example |
 
-**Versions.** Scripts are taken from `main`. The image version they install is set by `VERSION` (default `0.4.0`);
+**Versions.** Scripts are taken from `main`. The image version they install is set by `VERSION` (default `0.5.0`);
 run `VERSION=<x.y.z> bash <script>` for another release.
 
 **Generated files** (`host*-*.yaml`, `swch-metrics-gateway-autoregister.yaml`, `fleet-api-key`) contain keys.

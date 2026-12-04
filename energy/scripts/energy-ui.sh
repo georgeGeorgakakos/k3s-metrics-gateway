@@ -23,7 +23,7 @@ h() { printf '\n== %s ==\n' "$1"; }
 h "Energy collectors configured in the sidecar"
 get /api/config | pretty -c '.config.collectors[]? | select(.type=="energy") | {id, enabled: (.enabled // true), interval, params}'
 
-for c in energy-native energy-plugs energy-estimates; do
+for c in energy-native energy-plugs energy-estimates energy-netdata; do
   h "POST /api/collectors/$c/run"
   post "/api/collectors/$c/run" | pretty -c '{collector, count, detail}'
 done
@@ -37,8 +37,11 @@ get "/api/samples?collector=energy-plugs&limit=20" | pretty -c '.[] | {metric, v
 h "GET /api/samples?collector=energy-estimates  (derived layer)"
 get "/api/samples?collector=energy-estimates&limit=20" | pretty -c '.[] | {metric, value, node: .labels.node, method: .labels.method}'
 
+h "GET /api/samples?collector=energy-netdata  (Netdata agents per node)"
+get "/api/samples?collector=energy-netdata&limit=30" | pretty -c '.[] | {metric, value, node: .labels.node, via: .labels.via, version: .labels.version}'
+
 h "Energy metric names known to the UI"
-get /api/metrics | pretty -r '.[] | select(.metric | test("rapl|pmic|hwmon|ipmi|nvidia_smi_power|smartplug|energy_")) | "\(.metric)  \(.instances | join(", "))"'
+get /api/metrics | pretty -r '.[] | select(.metric | test("rapl|pmic|hwmon|ipmi|nvidia_smi_power|smartplug|energy_|netdata_")) | "\(.metric)  \(.instances | join(", "))"'
 
 h "GET /api/series?metric=swch_k3s_node_rapl_package_joules_total  (chart data)"
 get "/api/series?metric=swch_k3s_node_rapl_package_joules_total" | pretty -c '.[] | {instance, last: .points[-1]}'

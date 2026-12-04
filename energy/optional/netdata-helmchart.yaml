@@ -1,0 +1,39 @@
+# OPTIONAL: Netdata agents on every node, as an extra native source of energy readings.
+# Not part of swch-energy.yaml. Install it only where you want Netdata (e.g. a site that standardises on it, or
+# servers that are reached through Redfish, which the other exporters do not read):
+#   sudo cp netdata-helmchart.yaml /var/lib/rancher/k3s/server/manifests/      (or: NETDATA_INSTALL=yes deploy-energy.sh)
+# The gateway finds the child pods by label (app=netdata, role=child) and reads their power / energy charts
+# (GET /energy/netdata, /energy/metrics?exporter=netdata). With NETDATA=auto (default) they are used only on nodes
+# that have no other native source, so the same hardware is not counted twice.
+#
+# Settings below: children only (one per node, host network, port 19999), no parent, no k8s-state collector,
+# no ingress, no Netdata Cloud claiming. The child runs privileged with hostPID (chart default) to read /proc,
+# /sys and the hardware. Its dashboard listens on <node IP>:19999: keep that port closed to the outside.
+# Netdata is a full monitoring agent and uses far more memory and CPU than the exporters of swch-energy.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: netdata
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+spec:
+  repo: https://netdata.github.io/helmchart/
+  chart: netdata
+  version: "3.7.184"          # Netdata v2.13.0
+  targetNamespace: netdata
+  createNamespace: true
+  valuesContent: |-
+    parent:
+      enabled: false
+    k8sState:
+      enabled: false
+    ingress:
+      enabled: false
+    child:
+      enabled: true
+      hostNetwork: true
+      claiming:
+        enabled: false
+      tolerations:
+        - operator: Exists

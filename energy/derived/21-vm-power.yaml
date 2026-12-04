@@ -1,0 +1,99 @@
+# DERIVED layer (optional). k3s nodes that run in a VM (cloud or private cloud) have no power
+# sensor: the hypervisor hides RAPL and the BMC. swch-vm-power estimates the VM's power with
+# Green Coding's "Cloud Energy" model (XGBoost trained on SPECpower results, MIT licence):
+#   host CPU from /proc/cpuinfo -> host specs from Cloud Energy's CPU data -> host power curve
+#   -> value at this VM's current load -> times vCPUs / host threads.
+# It writes cloud_energy_* gauges into the node_exporter textfile folder; the gateway serves them
+# through /energy/estimates (ENERGY_DERIVED=true) with method="cloud-energy-xgboost" and uses them
+# instead of its CCF estimate for that node. Details: docs/energy-estimates.md.
+#
+# Runs on nodes labelled power-source=none AND energy-board=none (VMs and generic machines without
+# a sensor; Raspberry Pi and Jetson boards are excluded).
+---
+# Host description per node. Needed only when the VM shows a masked CPU name
+# ("Intel(R) Xeon(R) Processor", "QEMU Virtual CPU", "Common KVM processor"), a cloud-only SKU
+# (e.g. Xeon Platinum 8259CL, EPYC 7R13) or a CPU missing from the data, or to correct the assumed
+# sockets (2 unless the part is single-socket). Check what was detected with:
+#   sudo k3s kubectl -n swch-energy logs ds/swch-vm-power | head -20
+# Keys: cpu (model name, looked up), chips, cores, threads (whole host), tdp (W per chip),
+#       freq_mhz (base clock), release_year, ram_gb (host RAM), make (intel|amd|ampere),
+#       vhost_ratio (skip the vCPU/thread calculation). After editing: restart the DaemonSet.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swch-vm-power-hosts
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+data:
+  hosts.yaml: |
+    default: {}
+    nodes: {}
+    # nodes:
+    #   epm-server:                 # masked CPU name: say what the hypervisor host has
+    #     cpu: Xeon Gold 6230R
+    #     chips: 2
+    #   worker-aws-1:               # cloud SKU not in the data: give the specs
+    #     make: intel
+    #     chips: 2
+    #     cores: 48
+    #     threads: 96
+    #     tdp: 210
+    #     freq_mhz: 2500
+    #     release_year: 2019
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: swch-vm-power
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/name: swch-vm-power
+    app.kubernetes.io/part-of: swarmchestrate
+    swarmchestrate.eu/energy-layer: derived
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: swch-vm-power
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: swch-vm-power
+        app.kubernetes.io/part-of: swarmchestrate
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        feature.node.kubernetes.io/power-source: none
+        feature.node.kubernetes.io/energy-board: none
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: vm-power
+          image: ghcr.io/georgegeorgakakos/swch-vm-power:0.5.0
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - {name: OUT, value: /textfile/cloud_energy.prom}
+            - {name: INTERVAL, value: "10"}
+            - {name: HOSTS_FILE, value: /etc/swch-vm-power/hosts.yaml}
+            - {name: HOME, value: /tmp}
+          securityContext:
+            runAsUser: 0                     # writes into the root-owned textfile folder
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}  # the model is trained once at start (a few seconds)
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: textfile, mountPath: /textfile}
+            - {name: hosts, mountPath: /etc/swch-vm-power, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        - name: textfile
+          hostPath: {path: /var/lib/swch-energy/textfile, type: DirectoryOrCreate}
+        - name: hosts
+          configMap: {name: swch-vm-power-hosts}

@@ -1,0 +1,21 @@
+# Host descriptions for swch-vm-power (ConfigMap swch-vm-power-hosts, key hosts.yaml).
+# Needed only for nodes whose VM shows a masked CPU name, a cloud-only CPU or an ARM CPU
+# (the pod log then says "host not identified"). Load it with:
+#   sudo HOSTS_FILE=hosts.yaml bash deploy-energy.sh
+# Keys: cpu (a model name that is looked up), or the specs directly:
+#   make (intel|amd|ampere), chips (sockets), cores and threads (whole host, all sockets),
+#   tdp (W per chip), freq_mhz (base clock), release_year, ram_gb (host RAM), vhost_ratio.
+# What you set wins over the lookup; ask the cloud operator for the host CPU and sockets.
+default: {}
+nodes:
+  # epm-server:                    # masked name: give the real CPU, it is looked up
+  #   cpu: Xeon Gold 6230R
+  #   chips: 2
+  # worker-aws-1:                  # cloud-only CPU (e.g. Xeon Platinum 8259CL): give the specs
+  #   make: intel
+  #   chips: 2
+  #   cores: 48
+  #   threads: 96
+  #   tdp: 210
+  #   freq_mhz: 2500
+  #   release_year: 2019
