@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Shows the trust evidence (A1 Availability, A3 Operational stability) computed by the EMS sidecar
-# and what OptimusDB (kbtrust) holds.   Run on host B:  bash check-trust.sh  [A1|A3]  [pod|node|control-plane]
+# Shows the A1 (Availability) / A3 (Operational stability) records of the EMS sidecar and what OptimusDB (kbtrust)
+# holds: the inputs as-is (trust_raw, one per subject and collection) and, if enabled, the computed trust_evidence.   Run on host B:  bash check-trust.sh  [A1|A3]  [pod|node|control-plane]
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 UI="${UI:-http://localhost/swch-metrics-ui}"
@@ -27,6 +27,22 @@ for s in [x for x in st["sinks"] if x["type"] == "optimusdb_trust"] or [None]:
     print(f"  {'✓' if s['enabled'] and not s['last_error'] else '✗'} {s['id']} v{st['version']} -> {s['endpoint']} ({s['dstype']})")
     print(f"    cluster={s['cluster']} subjects={s['subjects']} written={s['sent']} errors={s['errors']} "
           f"last_flush={s['last_flush']} {s['last_error'] or ''}")
+    print(f"    raw={s.get('raw')} aggregates={s.get('aggregates')} checks={s.get('checks')} "
+          f"records written={s.get('checks_written')} buffered={s.get('checks_buffered')} dropped={s.get('checks_dropped')}")
+
+kind = os.environ["KIND"]
+raw = ui("/api/trust/checks?" + urllib.parse.urlencode({"type": "trust_raw", "limit": 30, **({"kind": kind} if kind else {})}))
+print(f"\n=== A1 / A3 INPUTS AS-IS (trust_raw, newest {len(raw)}) ===============")
+for d in raw:
+    r = d.get("raw") or {}
+    if d["subject_kind"] == "pod":
+        v = f"phase={r.get('phase')} restartCount=" + ",".join(f"{c.get('name')}:{c.get('restartCount')}" for c in r.get("containers") or [])
+    elif d["subject_kind"] == "node":
+        v = f"Ready={r.get('Ready')}"
+    else:
+        v = f"/readyz http_status={r.get('http_status')} {r.get('result')!r}"
+    name = (d["namespace"] + "/" if d["namespace"] else "") + d["subject_name"]
+    print(f"  {d['time']:<22}{d['subject_kind']:<14}{name[:50]:<51}{v}")
 
 q = {k: v for k, v in (("attribute", os.environ["ATTR"]), ("kind", os.environ["KIND"])) if v}
 docs = ui("/api/trust" + ("?" + urllib.parse.urlencode(q) if q else ""))
@@ -43,6 +59,9 @@ for d in docs:
 
 print("\n=== OPTIMUSDB kbtrust =============================================")
 try:
+    import time
+    since = int(time.time() * 1000) - 10 * 60_000
+    print(f"  {'trust_raw (last 10 min)':<24}{len(odb({'type': 'trust_raw', 'timestamp_ms': {'$gte': since}})):>6} documents")
     for t in ("trust_evidence", "trust_evidence_history", "monitoring_snapshot"):
         print(f"  {t:<24}{len(odb({'type': t})):>6} documents")
     bad = odb({"type": "trust_evidence", "slo_met": False})

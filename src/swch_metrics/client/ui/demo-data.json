@@ -323,6 +323,37 @@
     "node_ready",
     "topology"
    ]
+  },
+  {
+   "type": "trust_raw",
+   "title": "Trust inputs, as-is (A1 / A3)",
+   "description": "The A1 / A3 inputs exactly as Kubernetes reports them, one record per subject at each collection, with no conversion: subject=pod: pod phase and, per container, restartCount, ready, state and the last termination reason (/pods/status); subject=node: the node conditions, Ready = True / False / Unknown (/nodes); subject=control-plane: the HTTP status and verbose result of /readyz (/apiserver/health). The record travels in the sample's payload; the optimusdb_trust sink stores it as a trust_raw document with the collection timestamp.",
+   "endpoint": "/pods/status",
+   "default_interval": "60s",
+   "params": {
+    "subject": {
+     "type": "string",
+     "default": "pod",
+     "description": "Which subjects",
+     "required": false,
+     "enum": [
+      "pod",
+      "node",
+      "control-plane"
+     ]
+    },
+    "namespace": {
+     "type": "string",
+     "default": null,
+     "description": "Namespace (empty = all namespaces)",
+     "required": false
+    }
+   },
+   "outputs": [
+    "trust_raw_pod",
+    "trust_raw_node",
+    "trust_raw_apiserver"
+   ]
   }
  ],
  "sink_types": [
@@ -582,6 +613,42 @@
      "default": false,
      "description": "Build the documents but do not write them",
      "required": false
+    },
+    "raw": {
+     "type": "boolean",
+     "default": true,
+     "description": "Store every trust_raw record as-is (one trust_raw document per subject and collection)",
+     "required": false
+    },
+    "aggregates": {
+     "type": "boolean",
+     "default": false,
+     "description": "Also compute and store A1 / A3 values (trust_evidence, history, monitoring_snapshot)",
+     "required": false
+    },
+    "checks": {
+     "type": "boolean",
+     "default": false,
+     "description": "Also store other collected samples unchanged (one trust_check document per sample)",
+     "required": false
+    },
+    "check_metrics": {
+     "type": "list",
+     "default": [],
+     "description": "Samples stored as trust_check: names without prefix, e.g. pod_restarts; '*' = every sample the sink receives; empty = the A1 / A3 input metrics",
+     "required": false
+    },
+    "check_buffer_max": {
+     "type": "integer",
+     "default": 50000,
+     "description": "Records kept in memory while OptimusDB is unreachable (oldest dropped)",
+     "required": false
+    },
+    "check_retention": {
+     "type": "string",
+     "default": "",
+     "description": "Delete stored trust_raw / trust_check records older than this (e.g. 30d) with cruddelete once an hour; empty = keep all",
+     "required": false
     }
    }
   },
@@ -745,6 +812,30 @@
     "id": "control-plane",
     "type": "apiserver_health",
     "interval": "30s"
+   },
+   {
+    "id": "trust-raw-pods",
+    "type": "trust_raw",
+    "interval": "60s",
+    "params": {
+     "subject": "pod"
+    }
+   },
+   {
+    "id": "trust-raw-nodes",
+    "type": "trust_raw",
+    "interval": "60s",
+    "params": {
+     "subject": "node"
+    }
+   },
+   {
+    "id": "trust-raw-control-plane",
+    "type": "trust_raw",
+    "interval": "30s",
+    "params": {
+     "subject": "control-plane"
+    }
    },
    {
     "id": "energy-native",

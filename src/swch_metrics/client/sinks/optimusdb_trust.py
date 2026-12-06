@@ -26,6 +26,16 @@ time-stamped ``_id``, which gives an append-only trust history.
 
 Hourly buckets are written to ``state_path`` (on the sidecar PVC), so the
 rolling windows survive restarts of the sidecar.
+
+Raw mode (``raw``, on by default since 0.5.1): every record of the ``trust_raw``
+collectors (pod phase and per-container restartCount, node conditions, /readyz
+HTTP status and result) is stored as-is as one ``trust_raw`` document per
+subject and collection, with the collection timestamp. Nothing is converted,
+summed or counted. ``aggregates`` (off by default since 0.5.1) turns the
+computed A1 / A3 documents above back on. ``checks`` stores other collected
+samples unchanged as ``trust_check`` documents (``check_metrics``; ``["*"]`` =
+every sample). Records are buffered and written at each flush; unsent records
+are kept for the next flush, up to ``check_buffer_max``.
 """
 from __future__ import annotations
 
@@ -35,6 +45,8 @@ import logging
 import os
 import re
 import time
+from collections import deque
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +63,14 @@ from .builtin import CLIENT_NODE_ID
 log = logging.getLogger("swch.client.sinks.trust")
 
 HOUR_MS = 3_600_000
+
+RAW_METRICS = ("trust_raw_pod", "trust_raw_node", "trust_raw_apiserver")
+RAW_KIND = {"trust_raw_pod": "pod", "trust_raw_node": "node", "trust_raw_apiserver": "control-plane"}
+RAW_ATTRIBUTES = ["A1", "A3"]
+
+CHECK_INPUTS = ("pod_running", "pod_restarts", "node_ready", "apiserver_readyz", "k8s_event")
+CHECK_ATTRIBUTES = {"pod_running": ["A1"], "node_ready": ["A1", "A3"], "apiserver_readyz": ["A1", "A3"],
+                    "pod_restarts": ["A3"], "k8s_event": ["A3"]}
 
 # base metric name -> (subject kind, attribute it feeds)
 AVAILABILITY_INPUTS = {"pod_running": "pod", "node_ready": "node", "apiserver_readyz": "control-plane"}
@@ -169,6 +189,14 @@ class OptimusDBTrustSink(Sink):
         "timeout": param("integer", 15, "HTTP timeout (s)"),
         "max_docs_per_request": param("integer", 50, "Batch size per crudput"),
         "dry_run": param("boolean", False, "Build the documents but do not write them"),
+        "raw": param("boolean", True, "Store every trust_raw record as-is (one trust_raw document per subject and collection)"),
+        "aggregates": param("boolean", False, "Also compute and store A1 / A3 values (trust_evidence, history, monitoring_snapshot)"),
+        "checks": param("boolean", False, "Also store other collected samples unchanged (one trust_check document per sample)"),
+        "check_metrics": param("list", [], "Samples stored as trust_check: names without prefix, e.g. pod_restarts; "
+                                           "'*' = every sample the sink receives; empty = the A1 / A3 input metrics"),
+        "check_buffer_max": param("integer", 50000, "Records kept in memory while OptimusDB is unreachable (oldest dropped)"),
+        "check_retention": param("string", "", "Delete stored trust_raw / trust_check records older than this (e.g. 30d) "
+                                               "with cruddelete once an hour; empty = keep all"),
     }
 
     def __init__(self, cfg, client_cfg):
@@ -185,6 +213,11 @@ class OptimusDBTrustSink(Sink):
         self._http: httpx.AsyncClient | None = None
         rx = self.opts.get("exclude_pod_regex") or ""
         self._exclude = re.compile(rx) if rx else None
+        self.checks: deque[dict[str, Any]] = deque()
+        self.recent_checks: deque[dict[str, Any]] = deque(maxlen=1000)
+        self.checks_written = 0
+        self.checks_dropped = 0
+        self._last_retention_hour: int | None = None
         self._load_state()
 
     # ------------------------------------------------------------- lifecycle
@@ -223,13 +256,97 @@ class OptimusDBTrustSink(Sink):
     async def send(self, samples: list[Sample]) -> int:
         n = 0
         for s in samples:
+            if s.metric.endswith(RAW_METRICS):
+                if self.opts.get("raw"):
+                    self._raw(s)
+                continue
             m = base_metric(s.metric)
-            if m is None:
+            if self.opts.get("checks"):
+                self._check(m, s)
+            if m is None or not self.opts.get("aggregates"):
                 continue
             n += 1
             self._ingest(m, s)
         self.ingested += n
         return len(samples)
+
+    # ------------------------------------------------------------- checks
+    def _check_wanted(self, m: str | None, s: Sample) -> bool:
+        want = self.opts.get("check_metrics") or []
+        if s.payload is not None:                         # the topology document is not a check
+            return False
+        if "*" in want:
+            return True
+        names = want or CHECK_INPUTS
+        short = s.metric[len(self.client_cfg.metric_prefix):] if s.metric.startswith(self.client_cfg.metric_prefix) else s.metric
+        return (m in names) or (short in names)
+
+    def _raw(self, s: Sample) -> None:
+        """One trust_raw document: the Kubernetes record exactly as collected, with its timestamp."""
+        lbl = dict(s.labels or {})
+        base = next(r for r in RAW_METRICS if s.metric.endswith(r))
+        kind = RAW_KIND[base]
+        name = {"pod": lbl.get("pod") or s.instance, "node": lbl.get("node") or s.instance,
+                "control-plane": "kube-apiserver"}[kind] or ""
+        namespace = lbl.get("namespace", "") if kind == "pod" else ""
+        node = lbl.get("node", "") if kind == "pod" else (name if kind == "node" else "")
+        if kind == "pod":                                    # scope only: which pods are stored, nothing is changed
+            ns_filter = self.opts.get("namespaces") or []
+            if (ns_filter and namespace not in ns_filter) or (self._exclude and self._exclude.search(name)):
+                return
+        cluster = lbl.get("cluster") or self.cluster_name()
+        ts = int(s.timestamp_ms)
+        sid = f"{(namespace + '/') if namespace else ''}{name}"
+        self._buffer({"_id": f"raw:{cluster}:{kind}:{sid}:{ts}", "type": "trust_raw", "attribute_ids": RAW_ATTRIBUTES,
+                      "timestamp_ms": ts, "time": iso(ts),
+                      "subject": {"kind": kind, "name": name, "namespace": namespace, "node": node, "cluster": cluster},
+                      "subject_kind": kind, "subject_name": name, "namespace": namespace, "node": node,
+                      "cluster": cluster, "cluster_uid": lbl.get("cluster_uid") or self.cluster_uids.get(cluster, ""),
+                      "swarm_id": lbl.get("swarm_id", ""), "collector": s.collector, "source": s.source,
+                      "raw": s.payload})
+
+    def _buffer(self, doc: dict[str, Any]) -> None:
+        self.checks.append(doc)
+        self.recent_checks.append(doc)
+        cap = max(1, int(self.opts.get("check_buffer_max") or 50000))
+        while len(self.checks) > cap:
+            self.checks.popleft()
+            self.checks_dropped += 1
+
+    def _check(self, m: str | None, s: Sample) -> None:
+        if not self._check_wanted(m, s):
+            return
+        lbl = dict(s.labels or {})
+        ts = int(s.timestamp_ms)
+        if m in AVAILABILITY_INPUTS:
+            kind = AVAILABILITY_INPUTS[m]
+            name = {"pod": lbl.get("pod") or s.instance, "node": lbl.get("node") or s.instance,
+                    "control-plane": "kube-apiserver"}[kind] or ""
+        elif m in STABILITY_COUNTERS:
+            kind, name = "pod", lbl.get("pod") or s.instance or ""
+        elif m == "k8s_event":
+            kind = {"Pod": "pod", "Node": "node"}.get(lbl.get("kind", ""), "cluster")
+            name = lbl.get("object") or s.instance or ""
+        else:
+            kind = "pod" if lbl.get("pod") else ("node" if lbl.get("node") else "cluster")
+            name = lbl.get("pod") or lbl.get("node") or s.instance or "cluster"
+        namespace = lbl.get("namespace", "") if kind == "pod" else ""
+        node = lbl.get("node", "") if kind == "pod" else (name if kind == "node" else "")
+        cluster = lbl.get("cluster") or self.cluster_name()
+        metric = m if m in CHECK_ATTRIBUTES else (s.metric[len(self.client_cfg.metric_prefix):]
+                                                  if s.metric.startswith(self.client_cfg.metric_prefix) else s.metric)
+        sid = f"{(namespace + '/') if namespace else ''}{name}"
+        series = hashlib.sha1(json.dumps(sorted(lbl.items())).encode()).hexdigest()[:8]
+        doc = {"_id": f"check:{cluster}:{kind}:{sid}:{metric}:{ts}:{series}", "type": "trust_check",
+               "metric": metric, "metric_name": s.metric, "value": s.value,
+               "timestamp_ms": ts, "time": iso(ts),
+               "attribute_ids": CHECK_ATTRIBUTES.get(metric, []),
+               "subject": {"kind": kind, "name": name, "namespace": namespace, "node": node, "cluster": cluster},
+               "subject_kind": kind, "subject_name": name, "namespace": namespace, "node": node,
+               "cluster": cluster, "cluster_uid": lbl.get("cluster_uid") or self.cluster_uids.get(cluster, ""),
+               "swarm_id": lbl.get("swarm_id", ""), "collector": s.collector, "source": s.source,
+               "labels": lbl, "unit": lbl.get("unit")}
+        self._buffer(doc)
 
     def _subject(self, kind: str, name: str, namespace: str = "", node: str = "",
                  lbl: dict | None = None) -> _Subject | None:
@@ -413,7 +530,7 @@ class OptimusDBTrustSink(Sink):
     # ------------------------------------------------------------- writing
     async def flush(self, now_ms: int | None = None) -> int:
         now_ms = now_ms or int(time.time() * 1000)
-        docs = self.evaluate(now_ms)
+        docs = self.evaluate(now_ms) if self.opts.get("aggregates") else []
         hour = now_ms // HOUR_MS
         if self.opts.get("history") and docs and hour != self._last_history_hour:
             stamp = datetime.fromtimestamp(hour * 3600, tz=UTC).strftime("%Y%m%dT%H")
@@ -422,7 +539,13 @@ class OptimusDBTrustSink(Sink):
             self._last_history_hour = hour
         self.last_docs = docs
         self._save_state()
-        if not docs or self.opts.get("dry_run"):
+        if self.opts.get("dry_run"):
+            self.flushes += 1
+            self.last_flush = iso(now_ms)
+            return 0
+        checks = list(self.checks)
+        self.checks.clear()
+        if not docs and not checks:
             self.flushes += 1
             self.last_flush = iso(now_ms)
             return 0
@@ -431,6 +554,7 @@ class OptimusDBTrustSink(Sink):
         url = f"{str(self.opts['url']).rstrip('/')}/{self.opts.get('context') or 'swarmkb'}/command"
         size = max(1, int(self.opts.get("max_docs_per_request") or 50))
         written = 0
+        sent_checks = 0
         try:
             for i in range(0, len(docs), size):
                 body = {"method": {"cmd": "crudput", "argcnt": 1}, "dstype": self.opts.get("dstype") or "kbtrust",
@@ -438,7 +562,15 @@ class OptimusDBTrustSink(Sink):
                 r = await self._http.post(url, json=body)
                 r.raise_for_status()
                 written += len(body["criteria"])
+            for i in range(0, len(checks), size):
+                body = {"method": {"cmd": "crudput", "argcnt": 1}, "dstype": self.opts.get("dstype") or "kbtrust",
+                        "criteria": checks[i:i + size]}
+                r = await self._http.post(url, json=body)
+                r.raise_for_status()
+                sent_checks += len(body["criteria"])
+                written += len(body["criteria"])
             self.connected, self.last_error = True, None
+            await self._retention(url, now_ms)
         except httpx.HTTPError as e:
             self.connected = False
             self.errors += 1
@@ -447,10 +579,33 @@ class OptimusDBTrustSink(Sink):
             if self._last_history_hour == hour:
                 self._last_history_hour = None   # retry the history copy at the next flush
         finally:
+            unsent = checks[sent_checks:]
+            if unsent:                           # keep them for the next flush, oldest first
+                self.checks.extendleft(reversed(unsent))
+                cap = max(1, int(self.opts.get("check_buffer_max") or 50000))
+                while len(self.checks) > cap:
+                    self.checks.popleft()
+                    self.checks_dropped += 1
+            self.checks_written += sent_checks
             self.sent += written
             self.flushes += 1
             self.last_flush = iso(now_ms)
         return written
+
+    async def _retention(self, url: str, now_ms: int) -> None:
+        keep = self.opts.get("check_retention")
+        hour = now_ms // HOUR_MS
+        if not keep or self._last_retention_hour == hour:
+            return
+        self._last_retention_hour = hour
+        cutoff = now_ms - int(parse_duration(keep) * 1000)
+        body = {"method": {"cmd": "cruddelete", "argcnt": 1}, "dstype": self.opts.get("dstype") or "kbtrust",
+                "criteria": [{"type": {"$in": ["trust_raw", "trust_check"]}, "timestamp_ms": {"$lt": cutoff}}]}
+        try:
+            r = await self._http.post(url, json=body)
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            log.warning("trust_raw / trust_check retention (cruddelete) failed: %s", e)
 
     # ------------------------------------------------------------- state
     def _load_state(self) -> None:
@@ -489,6 +644,9 @@ class OptimusDBTrustSink(Sink):
                    "clusters": sorted({sub.cluster for sub in self.subjects.values()}),
                    "subjects": len(self.subjects), "samples_ingested": self.ingested,
                    "flushes": self.flushes, "last_flush": self.last_flush, "documents_last_flush": len(self.last_docs),
+                   "raw": bool(self.opts.get("raw")), "aggregates": bool(self.opts.get("aggregates")),
+                   "checks": bool(self.opts.get("checks")), "checks_buffered": len(self.checks),
+                   "checks_written": self.checks_written, "checks_dropped": self.checks_dropped,
                    "slo_violations": sorted(d["_id"] for d in self.last_docs
                                             if d.get("type") == "trust_evidence" and d.get("slo_met") is False)})
         return st

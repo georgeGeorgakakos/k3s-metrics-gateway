@@ -345,6 +345,59 @@ class HttpJson(Collector):
 
 
 @register
+class TrustRaw(Collector):
+    type = "trust_raw"
+    title = "Trust inputs, as-is (A1 / A3)"
+    description = ("The A1 / A3 inputs exactly as Kubernetes reports them, one record per subject at each collection, "
+                   "with no conversion: subject=pod: pod phase and, per container, restartCount, ready, state and the "
+                   "last termination reason (/pods/status); subject=node: the node conditions, Ready = True / False / "
+                   "Unknown (/nodes); subject=control-plane: the HTTP status and verbose result of /readyz "
+                   "(/apiserver/health). The record travels in the sample's payload; the optimusdb_trust sink stores it "
+                   "as a trust_raw document with the collection timestamp.")
+    endpoint = "/pods/status"
+    default_interval = "60s"
+    params_schema = {"subject": param("string", "pod", "Which subjects", enum=["pod", "node", "control-plane"]),
+                     "namespace": NS}
+    outputs = ["trust_raw_pod", "trust_raw_node", "trust_raw_apiserver"]
+    _PATHS = {"pod": "/pods/status", "node": "/nodes", "control-plane": "/apiserver/health"}
+
+    def path(self):
+        return self._PATHS.get(self.params.get("subject") or "pod", "/pods/status")
+
+    def query(self):
+        if (self.params.get("subject") or "pod") == "pod" and self.params.get("namespace"):
+            return {"namespace": self.params["namespace"]}
+        return {}
+
+    def transform(self, data):
+        sub = self.params.get("subject") or "pod"
+        out: list[Sample] = []
+        if sub == "pod":
+            for p in data or []:
+                raw = {"phase": p.get("phase"), "node": p.get("node"), "startTime": p.get("start_time"),
+                       "containers": [{"name": c.get("name"), "restartCount": c.get("restarts"),
+                                       "ready": c.get("ready"), "state": c.get("state"),
+                                       "lastTerminationReason": c.get("last_termination_reason")}
+                                      for c in p.get("containers") or []]}
+                out.append(Sample(metric="trust_raw_pod", value=0.0, instance=p["pod"], payload=raw,
+                                  labels={"namespace": p["namespace"], "pod": p["pod"], "node": p.get("node") or ""}))
+        elif sub == "node":
+            for n in data or []:
+                cond = n.get("conditions") or {}
+                out.append(Sample(metric="trust_raw_node", value=0.0, instance=n["node"], labels={"node": n["node"]},
+                                  payload={"Ready": cond.get("Ready"), "conditions": cond}))
+        else:
+            r = (data or {}).get("readyz")
+            if isinstance(r, list):
+                raw = {"endpoint": "/readyz", "http_status": 200, "result": r[-1] if r else "", "checks": r}
+            else:
+                raw = {"endpoint": "/readyz", "http_status": (r or {}).get("status"), "result": (r or {}).get("detail"),
+                       "checks": []}
+            out.append(Sample(metric="trust_raw_apiserver", value=0.0, instance="kube-apiserver", payload=raw))
+        return out
+
+
+@register
 class Energy(Collector):
     type = "energy"
     title = "Energy (native, plugs, Netdata, estimates)"

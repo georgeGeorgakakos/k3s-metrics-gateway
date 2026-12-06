@@ -246,7 +246,7 @@ def test_ems_headers_and_body_carry_the_cluster():
 def test_trust_sink_keeps_clusters_apart(tmp_path):
     cfg = C.validate({"gateways": [{"id": "a", "url": "http://a"}, {"id": "b", "url": "http://b"}]})
     sk = build_sink(C.SinkCfg(id="t", type="optimusdb_trust",
-                              options={"state_path": str(tmp_path / "t.json"), "dry_run": True}), cfg)
+                              options={"state_path": str(tmp_path / "t.json"), "dry_run": True, "aggregates": True}), cfg)
     t = 1_794_000_000_000
     run(sk.send([Sample("swch_k3s_node_ready", 1, {"node": "master", "cluster": "epm-server", "cluster_uid": "uid-a"},
                         "master", t),

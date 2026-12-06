@@ -552,6 +552,7 @@ Step-by-step guide with diagrams and the end-to-end test (UI → EMS → Optimus
 | [docs/query-kbtrust.md](docs/query-kbtrust.md) | Reading the trust records back from OptimusDB `kbtrust`: filters, `curl` queries, `kbtrust-query.sh` |
 | [docs/metrics-raw-and-calculated.md](docs/metrics-raw-and-calculated.md) | **Every metric, raw vs calculated:** commands to read each value straight from k3s, through the gateway and in the UI; every formula (gateway, sidecar, trust) |
 | [docs/energy-e2e.md](docs/energy-e2e.md) | **Energy end to end:** once per cluster, automatic per node (VM, bare metal, Pi, Jetson, ARM), path to EMS, manual one-time actions, checks, Netdata detection and use |
+| [docs/release-0.5.1.md](docs/release-0.5.1.md) | **Release 0.5.1:** A1 / A3 inputs stored as-is per collection in OptimusDB (`trust_raw`), how to deploy |
 | [docs/release-0.5.0.md](docs/release-0.5.0.md) | **Release 0.5.0:** what is in, fixes, defaults, short deploy, what is verified |
 | [docs/deploy-energy-0.5.0.md](docs/deploy-energy-0.5.0.md) | **Deploy 0.5.0 end to end:** release, host B, host A (`deploy-energy.sh`), estimates on, checks, roll back |
 | [docs/energy-estimates.md](docs/energy-estimates.md) | **Energy estimates:** the Cloud Energy model for nodes in VMs (swch-vm-power) and the CCF fallback, every input and step, why cloud VMs have no native power reading, and the ready-made alternatives (Scaphandre, BoaviztAPI, Kepler) |

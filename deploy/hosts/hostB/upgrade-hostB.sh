@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.5.0 (one sidecar, many gateways, energy collectors)
+# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.5.1 (one sidecar, many gateways, energy collectors)
 # and enable self-registration of gateways. Keeps the API key and UI password as they are.
 # Also enables the OptimusDB trust sink if it is not on yet (TRUST_NS=optimusddc to limit it to OptimusDB pods).
+# Trust records (0.5.1): TRUST_RAW=on (default) stores the A1 / A3 inputs as-is, one trust_raw document per subject and
+# collection (pod phase + per-container restartCount, node conditions, /readyz status), via the trust-raw-* collectors.
+# TRUST_AGGREGATES=off (default) no computed A1 / A3 documents; =on writes trust_evidence / history / snapshot as before.
+# TRUST_CHECKS=off (default) | on (numeric A1 / A3 input samples unchanged) | all (every sample) as trust_check documents.
+# TRUST_COLLECTORS=on (default) switches on the collectors that feed them if they are off.
 # Run in /opt/iccs/Scripts/SetupK3sMetric:   bash upgrade-hostB.sh   (ENERGY_ESTIMATES=on also enables the energy-estimates collector)
 # Prints the REGISTRATION TOKEN that every k3s host (incl. host A) needs.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=default; EMS=emsserver-ems-server
-VERSION="${VERSION:-0.5.0}"
+VERSION="${VERSION:-0.5.1}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 UI="${UI:-http://localhost/swch-metrics-ui}"
 PW="${PW:-$(grep ' UI_PASSWORD:' "$DIR/hostB-ems.yaml" 2>/dev/null | awk '{print $2}')}"
@@ -37,7 +42,7 @@ done
 [ "$V" = "$VERSION" ] && echo "  ✓ sidecar v$V" || die "sidecar not answering with v$VERSION (got '${V:-nothing}')"
 
 echo "== 4/5 OptimusDB trust sink + collectors it needs (skipped if already enabled)"
-UI="$UI" PW="$PW" TRUST_NS="${TRUST_NS:-}" OPTIMUSDB_URL="${OPTIMUSDB_URL:-}" TRUST_CLUSTER="${TRUST_CLUSTER:-}" ENERGY_ESTIMATES="${ENERGY_ESTIMATES:-}" python3 - <<'PY' || echo "  ✗ config update failed (enable it in the UI: Sinks -> optimusdb-trust)"
+UI="$UI" PW="$PW" TRUST_RAW="${TRUST_RAW:-on}" TRUST_AGGREGATES="${TRUST_AGGREGATES:-off}" TRUST_CHECKS="${TRUST_CHECKS:-off}" TRUST_COLLECTORS="${TRUST_COLLECTORS:-on}" TRUST_NS="${TRUST_NS:-}" OPTIMUSDB_URL="${OPTIMUSDB_URL:-}" TRUST_CLUSTER="${TRUST_CLUSTER:-}" ENERGY_ESTIMATES="${ENERGY_ESTIMATES:-}" python3 - <<'PY' || echo "  ✗ config update failed (enable it in the UI: Sinks -> optimusdb-trust)"
 import base64, json, os, urllib.request
 UI, PW = os.environ["UI"], os.environ["PW"]
 H = {"Authorization": "Basic " + base64.b64encode(f"admin:{PW}".encode()).decode(), "Content-Type": "application/json"}
@@ -59,9 +64,35 @@ if not sk.get("enabled"):
     o.setdefault("state_path", "/data/trust-state.json")
     if os.environ.get("TRUST_NS"):
         o["namespaces"] = [n for n in os.environ["TRUST_NS"].split(",") if n]
+# trust records (0.5.1): raw as-is records, optional computed A1 / A3, optional unchanged samples
+o = sk.setdefault("options", {})
+want = {"raw": os.environ.get("TRUST_RAW", "on") == "on",
+        "aggregates": os.environ.get("TRUST_AGGREGATES", "off") == "on",
+        "checks": os.environ.get("TRUST_CHECKS", "off") in ("on", "all"),
+        "check_metrics": ["*"] if os.environ.get("TRUST_CHECKS") == "all" else []}
+for k, v in want.items():
+    if o.get(k) != v:
+        o[k], changed = v, True
+print(f"  - trust records: raw={want['raw']} aggregates={want['aggregates']} checks={os.environ.get('TRUST_CHECKS', 'off')}")
+have_types = {t.get("type") for t in call("GET", "/api/collector-types")}
+have_ids = {c.get("id") for c in cfg.setdefault("collectors", [])}
+if want["raw"] and "trust_raw" in have_types:
+    for c in ({"id": "trust-raw-pods", "type": "trust_raw", "interval": "60s", "params": {"subject": "pod"}},
+              {"id": "trust-raw-nodes", "type": "trust_raw", "interval": "60s", "params": {"subject": "node"}},
+              {"id": "trust-raw-control-plane", "type": "trust_raw", "interval": "30s", "params": {"subject": "control-plane"}}):
+        if c["id"] not in have_ids:
+            cfg["collectors"].append(c); changed = True
+            print(f"  - collector {c['id']} added (A1 / A3 inputs as-is)")
 for c in cfg.setdefault("collectors", []):
-    if c.get("type") == "pod_overview" and c.get("metrics") and "pod_running" not in c["metrics"]:
-        c["metrics"].append("pod_running"); changed = True
+    if c.get("type") == "pod_overview" and c.get("metrics"):
+        for m in ("pod_running", "pod_restarts"):
+            if m not in c["metrics"]:
+                c["metrics"].append(m); changed = True
+    # the A1 / A3 inputs: pod_overview (pods), topology (node), apiserver_health (control plane)
+    if os.environ.get("TRUST_COLLECTORS", "on") == "on" and c.get("type") in ("pod_overview", "topology", "apiserver_health", "trust_raw") \
+            and c.get("enabled") is False:
+        c["enabled"], changed = True, True
+        print(f"  - collector {c['id']} enabled (A1 / A3 input)")
 if not any(c.get("type") == "apiserver_health" for c in cfg["collectors"]):
     cfg["collectors"].append({"id": "control-plane", "type": "apiserver_health", "interval": "30s"}); changed = True
 # energy collectors (energy/README.md): native + plugs + netdata on, estimates off; only if this sidecar has the type (0.4.0+)

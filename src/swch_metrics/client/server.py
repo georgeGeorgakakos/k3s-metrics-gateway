@@ -313,6 +313,28 @@ def create_app(store: ConfigStore, engine: Engine | None = None) -> FastAPI:
                 out.append(d)
         return sorted(out, key=lambda d: d["_id"])
 
+    @app.get("/api/trust/checks")
+    def trust_checks(metric: str | None = None, kind: str | None = None, subject: str | None = None,
+                     type: str | None = None, limit: int = 200):
+        """The most recent records built by the optimusdb_trust sink(s), newest first: trust_raw (the A1 / A3
+        inputs as-is) and trust_check. The same documents are written to OptimusDB at each flush."""
+        out = []
+        for sk in eng().sinks.values():
+            if sk.type != "optimusdb_trust":
+                continue
+            for d in getattr(sk, "recent_checks", []):
+                if type and d["type"] != type:
+                    continue
+                if metric and d.get("metric") != metric:
+                    continue
+                if kind and d["subject_kind"] != kind:
+                    continue
+                if subject and subject not in d["subject_name"]:
+                    continue
+                out.append(d)
+        out.sort(key=lambda d: d["timestamp_ms"], reverse=True)
+        return out[:limit]
+
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(UI_DIR / "index.html")

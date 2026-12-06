@@ -1,5 +1,12 @@
 # Trust evidence in OptimusDB (`optimusdb_trust` sink)
 
+> **Since 0.5.1 the default is raw.** At every collection the sink stores the A1 / A3 inputs exactly as
+> Kubernetes reports them, one `trust_raw` document per subject with the collection timestamp: the pod phase and,
+> per container, `restartCount`, `ready`, `state` and the last termination reason; the node conditions (`Ready` =
+> `True` / `False` / `Unknown`); the HTTP status and result of `/readyz`. Nothing is converted, summed or counted.
+> The computed values described below (`trust_evidence`, its hourly history, `monitoring_snapshot`) are written
+> only with `aggregates: true`. See [The A1 / A3 inputs as-is](#the-a1--a3-inputs-as-is-trust_raw-051).
+
 The EMS sidecar (`swch-metrics-client`) already receives the k3s metrics of a
 cluster from the gateway and publishes them to EMS. Starting with **v0.2.0** the
 same sidecar can also turn those metrics into **trust-attribute evidence** and
@@ -51,9 +58,11 @@ POST http://193.225.250.240/optimusdb1/swarmkb/command
 
 | `type` | `_id` | Purpose |
 |--------|-------|---------|
-| `trust_evidence` | `trust:<cluster>:<kind>:<name>:<A1\|A3>` (pods: `<ns>/<pod>`) | latest value, upserted every flush |
+| `trust_evidence` | `trust:<cluster>:<kind>:<name>:<A1\|A3>` (pods: `<ns>/<pod>`) | computed value, upserted every flush (`aggregates: true`) |
 | `trust_evidence_history` | same + `:<YYYYMMDDTHH>` | hourly append-only copy (`history: true`) |
 | `monitoring_snapshot` | `monitoring:<cluster>:<kind>:<name>` | per-subject snapshot in the optimusTrust shape (`device_did`, `monitoring.uptime`) |
+| `trust_raw` | `raw:<cluster>:<kind>:<name>:<timestamp_ms>` | **default since 0.5.1**: the A1 / A3 inputs as-is, one per subject and collection (`raw: true`) |
+| `trust_check` | `check:<cluster>:<kind>:<name>:<metric>:<timestamp_ms>:<series>` | optional (`checks: true`): other collected samples unchanged, one per sample |
 
 Example (`trust_evidence`, A3):
 
@@ -215,6 +224,60 @@ One per subject, in the shape optimusTrust already reads, overwritten every flus
 | `updated_at` · `producer` | as in `trust_evidence` |
 | `subject_kind`, `cluster`, `cluster_uid`, `swarm_id`, `namespace`, `node`, `workload` | same as in `trust_evidence` (filterable) |
 
+### The A1 / A3 inputs as-is (`trust_raw`, 0.5.1)
+
+Three collectors of type `trust_raw` read the native Kubernetes fields through the gateway endpoints that already
+exist (no gateway upgrade needed), and the sink stores each record unchanged with the time of the collection:
+
+| Collector | Every | Gateway endpoint | Kubernetes source | `raw` stored |
+|---|---|---|---|---|
+| `trust-raw-pods` | 60 s | `/pods/status` | `status.phase`, `status.containerStatuses[]` | `phase`, `node`, `startTime`, `containers[]`: `name`, `restartCount`, `ready`, `state`, `lastTerminationReason` |
+| `trust-raw-nodes` | 60 s | `/nodes` | `status.conditions[]` | `Ready` (`True` / `False` / `Unknown`) and every condition with its status |
+| `trust-raw-control-plane` | 30 s | `/apiserver/health` | `GET /readyz?verbose` | `endpoint`, `http_status` (200, or the error status), `result` (last line, e.g. `readyz check passed`), `checks` (every line) |
+
+One document per subject and collection, never overwritten:
+
+| Column | Example | Meaning |
+|---|---|---|
+| `_id` | `raw:epm-server:pod:optimusddc/optimusdb1-6fcb6dc7dc-trjzk:1796576471000` | cluster, subject kind, subject, collection time (ms) |
+| `type` | `trust_raw` | document kind |
+| `attribute_ids` | `["A1", "A3"]` | the attributes these inputs belong to |
+| `timestamp_ms` · `time` | `1796576471000` · `2026-12-06T17:01:11Z` | when the collector received the record (UTC) |
+| `subject`, `subject_kind`, `subject_name`, `namespace`, `node` | `pod`, `optimusdb1-6fcb6dc7dc-trjzk`, `optimusddc`, `epm-server` | what the record is about; the control plane is `kube-apiserver` |
+| `cluster`, `cluster_uid`, `swarm_id` | `epm-server`, `4b0e…`, `swarm-01` | as in `trust_evidence` |
+| `collector` · `source` | `trust-raw-pods` · `/pods/status` | which collector, which gateway endpoint |
+| `raw` | see below | the record as collected |
+
+```json
+{"_id": "raw:epm-server:pod:optimusddc/optimusdb1-6fcb6dc7dc-trjzk:1796576471000", "type": "trust_raw",
+ "attribute_ids": ["A1", "A3"], "timestamp_ms": 1796576471000, "time": "2026-12-06T17:01:11Z",
+ "subject_kind": "pod", "subject_name": "optimusdb1-6fcb6dc7dc-trjzk", "namespace": "optimusddc", "cluster": "epm-server",
+ "raw": {"phase": "Running", "node": "epm-server", "startTime": "2026-12-01T09:12:40Z",
+         "containers": [{"name": "optimusdb", "restartCount": 0, "ready": true, "state": "running",
+                         "lastTerminationReason": null}]}}
+```
+
+The sink's `namespaces` and `exclude_pod_regex` choose which pods are stored; they change nothing in a record.
+The same records also reach EMS, on `/topic/swch_k3s_trust_raw_pod`, `…_node` and `…_apiserver`, with the record as
+the message body.
+
+**Volume.** One record per pod per minute, plus one per node per minute and two for the control plane: about
+37,000 documents a day on epm-server (23 pods), sent in batches of `max_docs_per_request` (50). `check_retention`
+(for example `30d`) deletes older `trust_raw` and `trust_check` documents once an hour with `cruddelete`; it is off
+by default and has not yet been verified against the live OptimusDB.
+
+**When OptimusDB is unreachable** the records stay in the sidecar's memory and are sent at the next successful
+flush, oldest first, up to `check_buffer_max` (50,000); beyond that the oldest are dropped and counted in
+`checks_dropped`. They are not kept across a restart of the sidecar.
+
+### Other samples unchanged (`trust_check`, optional)
+
+With `checks: true` the sink also stores collected samples unchanged, one document per sample: `metric`,
+`metric_name`, `value`, `timestamp_ms`, `time`, subject fields, `collector`, `source`, `labels`, `unit`.
+`check_metrics` selects them (empty = `pod_running`, `pod_restarts`, `node_ready`, `apiserver_readyz`, `k8s_event`;
+`["*"]` = every sample). These are the numeric samples as the collectors produce them (for example `pod_restarts`
+is the sum over the pod's containers); `trust_raw` is the native form.
+
 ## Configuration
 
 ```yaml
@@ -236,6 +299,12 @@ sinks:
       did_map: {"epm-server": "did:swarm:capacity-vm-01"}   # optional: real DIDs
       history: true
       state_path: /data/trust-state.json
+      raw: true                               # A1 / A3 inputs as-is, one trust_raw document per subject and collection
+      aggregates: false                       # true = also trust_evidence / history / monitoring_snapshot (computed)
+      checks: false                           # true = also other samples unchanged as trust_check documents
+      check_metrics: []                       # with checks: [] = the A1 / A3 input metrics, ["*"] = every sample
+      check_buffer_max: 50000                 # records kept while OptimusDB is unreachable
+      check_retention: ""                     # e.g. 30d: delete older trust_raw / trust_check once an hour (off)
 collectors:
   - id: pod-utilisation
     type: pod_overview
@@ -243,6 +312,9 @@ collectors:
   - id: control-plane
     type: apiserver_health
     interval: 30s
+  - {id: trust-raw-pods, type: trust_raw, interval: 60s, params: {subject: pod}}
+  - {id: trust-raw-nodes, type: trust_raw, interval: 60s, params: {subject: node}}
+  - {id: trust-raw-control-plane, type: trust_raw, interval: 30s, params: {subject: control-plane}}
 ```
 
 All options can also be edited in the UI (**Sinks → optimusdb-trust → Edit**).
@@ -259,6 +331,12 @@ All the read queries (filters, `curl` one-liners, the `kbtrust-query.sh` helper)
 [query-kbtrust.md](query-kbtrust.md). In short:
 
 ```bash
+# the A1 / A3 inputs as-is, newest first (host B), and in OptimusDB
+curl -s -u admin:$PW "http://193.225.251.34/swch-metrics-ui/api/trust/checks?type=trust_raw&kind=pod&limit=20" | python3 -m json.tool
+bash kbtrust-query.sh subject_name=optimusdb1-6fcb6dc7dc-trjzk          # every collection of one pod, last 15 min
+SINCE_MIN=1440 bash kbtrust-query.sh subject_kind=node                   # the node, last 24 h
+bash kbtrust-query.sh subject_kind=control-plane raw.http_status=500     # failed /readyz collections
+
 # what the sidecar computed (host B, through Traefik)
 curl -s -u admin:$PW "http://193.225.251.34/swch-metrics-ui/api/trust" | python3 -m json.tool | head -60
 curl -s -u admin:$PW "http://193.225.251.34/swch-metrics-ui/api/trust?violations=true"        # SLO breaches only

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.1: A1 / A3 inputs stored as-is in OptimusDB
+Release notes and short deploy: [docs/release-0.5.1.md](docs/release-0.5.1.md).
+
+- New collector type `trust_raw` (`subject: pod | node | control-plane`) reading the native fields through the
+  existing gateway endpoints: pod phase and, per container, `restartCount`, `ready`, `state`, last termination
+  reason (`/pods/status`); node conditions, `Ready` = `True` / `False` / `Unknown` (`/nodes`); `/readyz` HTTP status
+  and result (`/apiserver/health`). Default collectors `trust-raw-pods` (60 s), `trust-raw-nodes` (60 s),
+  `trust-raw-control-plane` (30 s). No gateway upgrade needed.
+- Trust sink (`optimusdb_trust`): stores every such record as-is as a `trust_raw` document, one per subject and
+  collection, with the collection timestamp (`raw: true`, default). The computed A1 / A3 documents
+  (`trust_evidence`, history, `monitoring_snapshot`) are now **off by default** (`aggregates: false`).
+  `checks: true` stores other samples unchanged as `trust_check` (`check_metrics`, `["*"]` = all). Unsent records
+  are kept for the next flush up to `check_buffer_max`; optional `check_retention` (`cruddelete`).
+- Sidecar API: `GET /api/trust/checks?type=&kind=&metric=&subject=&limit=` (newest first); sink status adds `raw`,
+  `aggregates`, `checks_written`, `checks_buffered`, `checks_dropped`.
+- `upgrade-hostB.sh`: `TRUST_RAW=on` (default), `TRUST_AGGREGATES=off` (default), `TRUST_CHECKS=off|on|all`,
+  `TRUST_COLLECTORS=on` (adds the `trust-raw-*` collectors and switches on the A1 / A3 input collectors).
+- `kbtrust-query.sh`: default type `trust_raw`, last `SINCE_MIN` (15) minutes unless a `timestamp_ms` filter is
+  given; table views for `trust_raw` and `trust_check`. `check-trust.sh` shows the raw records.
+- Regenerated `deploy/k3s/swch-metrics-gateway.yaml` (the `energy-netdata` collector), which failed CI on 0.5.0.
+
 ## 0.5.0: Cloud Energy estimates, devices and ARM, Netdata
 Release notes and short deploy: [docs/release-0.5.0.md](docs/release-0.5.0.md).
 

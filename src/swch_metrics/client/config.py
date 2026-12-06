@@ -226,6 +226,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         {"id": "warnings", "type": "events", "interval": "60s", "params": {"type": "Warning"}},
         {"id": "topology", "type": "topology", "interval": "2m"},
         {"id": "control-plane", "type": "apiserver_health", "interval": "30s"},
+        # A1 / A3 inputs as-is (pod phase + per-container restartCount, node conditions, /readyz), stored by the
+        # optimusdb_trust sink as trust_raw documents, one per subject and collection
+        {"id": "trust-raw-pods", "type": "trust_raw", "interval": "60s", "params": {"subject": "pod"}},
+        {"id": "trust-raw-nodes", "type": "trust_raw", "interval": "60s", "params": {"subject": "node"}},
+        {"id": "trust-raw-control-plane", "type": "trust_raw", "interval": "30s", "params": {"subject": "control-plane"}},
         # Energy (see energy/README.md). Native readings are passed through unchanged;
         # estimates need ENERGY_DERIVED=true on the gateway, so they start disabled.
         {"id": "energy-native", "type": "energy", "interval": "30s", "params": {"layer": "native"}},

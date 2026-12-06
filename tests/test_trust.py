@@ -24,7 +24,8 @@ def run(coro):
 def make_sink(tmp_path, **opts):
     raw = copy.deepcopy(C.DEFAULT_CONFIG)
     raw["labels"] = {"cluster": "ems-server"}
-    o = {"url": "http://optimus.test/optimusdb1", "state_path": str(tmp_path / "trust.json"), **opts}
+    o = {"url": "http://optimus.test/optimusdb1", "state_path": str(tmp_path / "trust.json"), "aggregates": True,
+         "checks": False, **opts}
     raw["sinks"] = [{"id": "trust", "type": "optimusdb_trust", "options": o}]
     cc = C.validate(raw)
     return build_sink(cc.sinks[0], cc)
@@ -130,8 +131,8 @@ def test_flush_writes_crudput_and_hourly_history(tmp_path):
     assert body["method"] == {"cmd": "crudput", "argcnt": 1} and body["dstype"] == "kbtrust"
     assert len(body["criteria"]) <= 2 and n == len(rec.docs)
     types = sorted(d["type"] for d in rec.docs)
-    assert types == ["monitoring_snapshot", "trust_evidence", "trust_evidence",
-                     "trust_evidence_history", "trust_evidence_history"]
+    assert types == ["monitoring_snapshot", "trust_evidence",
+                     "trust_evidence", "trust_evidence_history", "trust_evidence_history"]
     hist = next(d for d in rec.docs if d["type"] == "trust_evidence_history")
     assert hist["_id"].startswith(hist["latest_id"] + ":") and len(hist["_id"].rsplit(":", 1)[1]) == 11
     rec.calls.clear()
@@ -190,7 +191,8 @@ def test_engine_to_trust_api(tmp_path, monkeypatch):
     raw = copy.deepcopy(C.DEFAULT_CONFIG)
     raw["persist"] = {"mode": "file", "path": str(tmp_path / "data.yaml")}
     raw["sinks"] = [{"id": "trust", "type": "optimusdb_trust",
-                     "options": {"dry_run": True, "state_path": str(tmp_path / "t.json"), "flush_interval": "1h"}}]
+                     "options": {"dry_run": True, "state_path": str(tmp_path / "t.json"), "flush_interval": "1h",
+                                 "aggregates": True}}]
     raw["collectors"] = [{"id": "pods", "type": "pod_overview", "interval": "1h", "metrics": ["pod_running", "pod_restarts"]},
                          {"id": "topology", "type": "topology", "interval": "1h"},
                          {"id": "api", "type": "apiserver_health", "interval": "1h"}]
@@ -211,3 +213,130 @@ def test_engine_to_trust_api(tmp_path, monkeypatch):
         assert {d["subject_name"] for d in bad} == {"n2", "kube-apiserver"}     # n2 NotReady, readyz failing
         st = next(s for s in c.get("/api/status").json()["sinks"] if s["id"] == "trust")
         assert st["clusters"] == ["default"] and st["subjects"] == 4
+        assert st["aggregates"] is True and st["raw"] is True
+
+
+# ------------------------------------------------------------------ as-is records (trust_raw) and samples (trust_check)
+def raw_pod(ts, phase="Running", restarts=(3, 0), name="optimusdb1-6fcb6dc7dc-trjzk", ns="optimusddc"):
+    return Sample(metric=P + "trust_raw_pod", value=0.0, timestamp_ms=ts, instance=name, collector="trust-raw-pods",
+                  source="/pods/status", labels={"namespace": ns, "pod": name, "node": "epm-server", "cluster": "epm-server"},
+                  payload={"phase": phase, "node": "epm-server", "startTime": "2026-12-01T10:00:00Z",
+                           "containers": [{"name": f"c{i}", "restartCount": r, "ready": True, "state": "running",
+                                           "lastTerminationReason": None} for i, r in enumerate(restarts)]})
+
+
+def test_raw_records_are_stored_as_is_with_timestamp(tmp_path):
+    s = make_sink(tmp_path, aggregates=False)                 # the default since 0.5.1
+    rec = Recorder()
+    s._http = httpx.AsyncClient(transport=httpx.MockTransport(rec))
+    node_raw = {"Ready": "Unknown", "conditions": {"Ready": "Unknown", "MemoryPressure": "False"}}
+    cp_raw = {"endpoint": "/readyz", "http_status": 500, "result": "readyz check failed", "checks": []}
+    run(s.send([raw_pod(T0), raw_pod(T0 + 60_000, phase="Pending", restarts=(5, 0)),
+                Sample(metric=P + "trust_raw_node", value=0.0, timestamp_ms=T0, instance="epm-server",
+                       labels={"node": "epm-server"}, payload=node_raw),
+                Sample(metric=P + "trust_raw_apiserver", value=0.0, timestamp_ms=T0 + 30_000, instance="kube-apiserver",
+                       payload=cp_raw),
+                pod("pod_running", 1, T0)]))                  # numeric inputs: neither aggregated nor stored
+    run(s.flush(T0 + 120_000))
+    assert {d["type"] for d in rec.docs} == {"trust_raw"} and len(rec.docs) == 4
+    pods = sorted((d for d in rec.docs if d["subject_kind"] == "pod"), key=lambda d: d["timestamp_ms"])
+    assert pods[1]["raw"]["phase"] == "Pending"
+    assert [c["restartCount"] for c in pods[1]["raw"]["containers"]] == [5, 0]          # per container, not summed
+    assert pods[1]["time"].endswith("Z") and pods[1]["timestamp_ms"] == T0 + 60_000
+    assert pods[0]["_id"] == f"raw:epm-server:pod:optimusddc/optimusdb1-6fcb6dc7dc-trjzk:{T0}"
+    assert pods[0]["attribute_ids"] == ["A1", "A3"] and pods[0]["collector"] == "trust-raw-pods"
+    assert next(d for d in rec.docs if d["subject_kind"] == "node")["raw"] == node_raw
+    assert next(d for d in rec.docs if d["subject_kind"] == "control-plane")["raw"] == cp_raw
+    for d in rec.docs:                                         # nothing derived is added
+        assert not {"value", "score", "increase", "counted", "available", "evidence"} & set(d)
+    assert s.status()["checks_written"] == 4 and not s.subjects   # no A1 / A3 state is built
+
+
+def test_raw_scope_filters_and_switch(tmp_path):
+    s = make_sink(tmp_path, namespaces=["optimusddc"], exclude_pod_regex="^helm-install-")
+    run(s.send([raw_pod(T0), raw_pod(T0, ns="kube-system", name="coredns-1"),
+                raw_pod(T0, name="helm-install-traefik-w4hj8")]))
+    assert [d["subject_name"] for d in s.checks] == ["optimusdb1-6fcb6dc7dc-trjzk"]
+    s2 = make_sink(tmp_path / "b", raw=False)
+    run(s2.send([raw_pod(T0)]))
+    assert not s2.checks
+
+
+def test_checks_store_samples_unchanged(tmp_path):
+    s = make_sink(tmp_path, checks=True, check_metrics=["*"])
+    run(s.send([pod("pod_restarts", 5, T0),
+                Sample(metric=P + "node_rapl_package_joules_total", value=4.2e5, timestamp_ms=T0,
+                       labels={"node": "n1", "index": "0", "unit": "J"}),
+                Sample(metric=P + "topology", value=1, timestamp_ms=T0, payload={"x": 1})]))
+    by = {c["metric"]: c for c in s.checks}
+    assert set(by) == {"pod_restarts", "node_rapl_package_joules_total"}        # documents with a payload are not samples
+    assert by["pod_restarts"]["value"] == 5 and "increase" not in by["pod_restarts"]
+    assert by["node_rapl_package_joules_total"]["subject_kind"] == "node" and by["node_rapl_package_joules_total"]["unit"] == "J"
+
+
+def test_unsent_records_are_kept_and_capped(tmp_path):
+    s = make_sink(tmp_path, aggregates=False, check_buffer_max=3)
+    s._http = httpx.AsyncClient(transport=httpx.MockTransport(Recorder(status=503)))
+    run(s.send([raw_pod(T0 + i * 60_000) for i in range(5)]))
+    assert len(s.checks) == 3 and s.status()["checks_dropped"] == 2
+    run(s.flush(T0 + 400_000))
+    assert len(s.checks) == 3 and s.status()["checks_written"] == 0
+    rec = Recorder()
+    s._http = httpx.AsyncClient(transport=httpx.MockTransport(rec))
+    run(s.flush(T0 + 460_000))
+    ts = [d["timestamp_ms"] for d in rec.docs]
+    assert ts == sorted(ts) and len(ts) == 3 and not s.checks
+
+
+def test_retention_uses_cruddelete_once_an_hour(tmp_path):
+    s = make_sink(tmp_path, aggregates=False, check_retention="30d")
+    rec = Recorder()
+    s._http = httpx.AsyncClient(transport=httpx.MockTransport(rec))
+    run(s.send([raw_pod(T0)]))
+    run(s.flush(T0 + 60_000))
+    run(s.flush(T0 + 120_000))
+    dels = [c["body"] for c in rec.calls if c["body"]["method"]["cmd"] == "cruddelete"]
+    assert len(dels) == 1
+    assert dels[0]["criteria"] == [{"type": {"$in": ["trust_raw", "trust_check"]},
+                                    "timestamp_ms": {"$lt": T0 + 60_000 - 30 * 86400 * 1000}}]
+
+
+def test_trust_raw_collector_and_api(tmp_path, monkeypatch):
+    import yaml
+    from fastapi.testclient import TestClient
+
+    from swch_metrics.client.gateway import GatewayClient
+    from swch_metrics.client.server import create_app
+
+    pods = [{"namespace": "optimusddc", "pod": "db-1", "node": "n1", "phase": "Running", "start_time": "t",
+             "containers": [{"name": "db", "restarts": 2, "ready": True, "state": "running",
+                             "last_termination_reason": "OOMKilled"}, {"name": "side", "restarts": 0, "ready": True,
+                                                                       "state": "running", "last_termination_reason": None}]}]
+    nodes = [{"node": "n1", "conditions": {"Ready": "False", "DiskPressure": "False"}}]
+    health = {"livez": ["[+]ping ok", "livez check passed"], "readyz": {"status": 500, "detail": "[-]etcd failed"}}
+
+    def h(req):
+        js = {"/pods/status": pods, "/nodes": nodes, "/apiserver/health": health, "/topology": {}}.get(req.url.path)
+        return httpx.Response(200, json=js) if js is not None else httpx.Response(404, json={})
+    monkeypatch.setattr(GatewayClient, "transport", httpx.MockTransport(h))
+    raw = copy.deepcopy(C.DEFAULT_CONFIG)
+    raw["persist"] = {"mode": "file", "path": str(tmp_path / "data.yaml")}
+    raw["sinks"] = [{"id": "trust", "type": "optimusdb_trust",
+                     "options": {"dry_run": True, "state_path": str(tmp_path / "t.json"), "flush_interval": "1h"}}]
+    raw["collectors"] = [c for c in raw["collectors"] if c["type"] == "trust_raw"]
+    base = tmp_path / "base.yaml"
+    base.write_text(yaml.safe_dump(raw))
+    store = C.ConfigStore(str(base))
+    store.load()
+    with TestClient(create_app(store)) as c:
+        for cid in ("trust-raw-pods", "trust-raw-nodes", "trust-raw-control-plane"):
+            assert c.post(f"/api/collectors/{cid}/run").status_code == 200
+        docs = c.get("/api/trust/checks", params={"type": "trust_raw"}).json()
+        by = {d["subject_kind"]: d for d in docs}
+        assert by["pod"]["raw"]["phase"] == "Running"
+        assert by["pod"]["raw"]["containers"][0] == {"name": "db", "restartCount": 2, "ready": True, "state": "running",
+                                                     "lastTerminationReason": "OOMKilled"}
+        assert by["node"]["raw"] == {"Ready": "False", "conditions": {"Ready": "False", "DiskPressure": "False"}}
+        assert by["control-plane"]["raw"] == {"endpoint": "/readyz", "http_status": 500, "result": "[-]etcd failed",
+                                              "checks": []}
+        assert c.get("/api/trust").json() == []                 # no computed A1 / A3 by default
