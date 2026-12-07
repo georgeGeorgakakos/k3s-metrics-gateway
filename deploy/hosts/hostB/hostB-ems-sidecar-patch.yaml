@@ -1,5 +1,5 @@
-# v0.5.2 strategic-merge patch for the EMS Deployment on host B (namespace default).
-# swch-metrics-client sidecar v0.5.2: many gateways + self-registration (REGISTRATION_TOKEN),
+# v0.5.3 strategic-merge patch for the EMS Deployment on host B (namespace default).
+# swch-metrics-client sidecar v0.5.3: many gateways + self-registration (REGISTRATION_TOKEN),
 # OptimusDB trust sink, and the EMS fixes of 17 Nov (Recreate, ems-server liveness 180 s).
 #   sudo k3s kubectl -n default patch deployment emsserver-ems-server --patch-file hostB-ems-sidecar-patch.yaml
 metadata:
@@ -13,7 +13,7 @@ spec:
     spec:
       containers:
       - name: swch-metrics-client
-        image: ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.5.2
+        image: ghcr.io/georgegeorgakakos/k3s-metrics-gateway:0.5.3
         imagePullPolicy: IfNotPresent
         command:
         - swch-metrics-client

@@ -18,8 +18,9 @@ RUN git clone https://github.com/green-coding-solutions/cloud-energy.git ce \
 FROM python:3.12-slim
 ARG CLOUD_ENERGY_REF=6ad25fdaa22624f00f2c193f64ed6a89cf4ca483
 # xgboost-cpu: same "xgboost" module without the CUDA/NCCL wheels; libgomp1 for its OpenMP runtime.
+# scikit-learn: xgb.py trains through XGBRegressor (xgboost's scikit-learn API), which raises ImportError without it.
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir numpy==2.5.5 pandas==3.1.1 xgboost-cpu==3.4.1 pyyaml==6.0.3 \
+ && pip install --no-cache-dir numpy==2.5.5 pandas==3.1.1 xgboost-cpu==3.4.1 scikit-learn==1.9.1 pyyaml==6.0.3 \
  && useradd -r -u 65532 vmpower
 COPY --from=src /out /opt/cloud-energy
 COPY vm_power.py /opt/swch/vm_power.py

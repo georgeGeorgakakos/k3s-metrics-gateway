@@ -16,11 +16,11 @@
 #   PUBLIC_URL   gateway URL as reachable from the EMS host (default http://<first host IP>/swch-metrics)
 #   API_KEY      gateway API key (default: keep the existing one, else generate)
 #   CLOUD REGION ZONE   identity labels
-#   VERSION      release to install (default 0.5.2)   MANIFEST  local manifest file instead of downloading
+#   VERSION      release to install (default 0.5.3)   MANIFEST  local manifest file instead of downloading
 #   NAMESPACE    (default swarm-system)
 set -euo pipefail
 
-VERSION="${VERSION:-0.5.2}"
+VERSION="${VERSION:-0.5.3}"
 NS="${NAMESPACE:-swarm-system}"
 REPO_RAW="https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/v${VERSION}"
 : "${REGISTER_URL:?set REGISTER_URL, e.g. http://193.225.251.34/swch-metrics-ui/api/register}"

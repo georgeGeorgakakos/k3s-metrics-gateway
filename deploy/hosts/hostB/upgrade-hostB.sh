@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.5.2 (one sidecar, many gateways, energy collectors)
+# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.5.3 (one sidecar, many gateways, energy collectors)
 # and enable self-registration of gateways. Keeps the API key and UI password as they are.
 # Also enables the OptimusDB trust sink if it is not on yet (TRUST_NS=optimusddc to limit it to OptimusDB pods).
 # Trust records (0.5.1): TRUST_RAW=on (default) stores the A1 / A3 inputs as-is, one trust_raw document per subject and
@@ -11,7 +11,7 @@
 # Prints the REGISTRATION TOKEN that every k3s host (incl. host A) needs.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=default; EMS=emsserver-ems-server
-VERSION="${VERSION:-0.5.2}"
+VERSION="${VERSION:-0.5.3}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 UI="${UI:-http://localhost/swch-metrics-ui}"
 PW="${PW:-$(grep ' UI_PASSWORD:' "$DIR/hostB-ems.yaml" 2>/dev/null | awk '{print $2}')}"

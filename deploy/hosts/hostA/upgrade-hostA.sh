@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host A (k3s + OptimusDB, 193.225.250.240): upgrade the gateway to v0.5.2 (energy endpoints, Cloud Energy estimates) and let it register
+# Host A (k3s + OptimusDB, 193.225.250.240): upgrade the gateway to v0.5.3 (energy endpoints, Cloud Energy estimates) and let it register
 # itself with the EMS sidecar on host B. Keeps the API key as it is.
 # Run in /opt/iccs/Scripts/SetupK3sMetric:   bash upgrade-hostA.sh [registration-token-from-host-B]
 # The token is taken from, in this order: the argument, $REGISTRATION_TOKEN, this cluster's Secret
@@ -8,7 +8,7 @@
 # the energy-estimates collector on host B reads; ENERGY_DERIVED=false keeps native readings only.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=swarm-system; D=swch-metrics-gateway
-VERSION="${VERSION:-0.5.2}"
+VERSION="${VERSION:-0.5.3}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 TOKEN="${1:-${REGISTRATION_TOKEN:-}}"; TOKEN_FROM="argument/env"
 HOSTB_SSH="${HOSTB_SSH:-}"

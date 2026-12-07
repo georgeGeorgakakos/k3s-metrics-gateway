@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3: swch-vm-power fix
+Release notes and short deploy: [docs/release-0.5.3.md](docs/release-0.5.3.md).
+
+- `swch-vm-power` image: adds `scikit-learn` (1.9.1). The Cloud Energy model is trained through `XGBRegressor`, which
+  needs it; on a host whose CPU is identified, the 0.5.0 – 0.5.2 images stopped with `ImportError: sklearn needs to be
+  installed` and wrote no `cloud_energy_*` metrics. CI found it once its runner's CPU (AMD EPYC 7763) was identified.
+- No change to the gateway, the sidecar or the `trust_raw` records (same as 0.5.2).
+
 ## 0.5.2: native "since when" timestamps in the A1 / A3 records
 Release notes and short deploy: [docs/release-0.5.2.md](docs/release-0.5.2.md).
 

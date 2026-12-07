@@ -8,12 +8,12 @@
 #   /var/lib/rancher/k3s/server/manifests/swch-metrics-gateway-autoregister.yaml
 # k3s applies it on boot; the gateway works out its own URL and cluster name and registers itself with EMS.
 #
-# Env: VERSION (default 0.5.2), REGISTER_URL (default http://193.225.251.34/swch-metrics-ui/api/register),
+# Env: VERSION (default 0.5.3), REGISTER_URL (default http://193.225.251.34/swch-metrics-ui/api/register),
 #      SWARM_ID (default swarm-01), OUT (output file), TEMPLATE (local onboard template instead of download)
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 K="sudo k3s kubectl"
-VERSION="${VERSION:-0.5.2}"
+VERSION="${VERSION:-0.5.3}"
 REGISTER_URL="${REGISTER_URL:-http://193.225.251.34/swch-metrics-ui/api/register}"
 SWARM_ID="${SWARM_ID:-swarm-01}"
 OUT="${OUT:-$DIR/swch-metrics-gateway-autoregister.yaml}"
