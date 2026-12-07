@@ -411,6 +411,24 @@ def pods_status(namespace: Optional[str] = None, label_selector: Optional[str] =
     return [_pod_status(p) for p in data["items"]]
 
 
+POD_STATUS_RAW_KEYS = ("phase", "conditions", "startTime", "containerStatuses", "initContainerStatuses", "reason", "message")
+
+
+@app.get("/pods/status/raw", tags=["core"],
+         summary="Pod status fields exactly as Kubernetes returns them (phase, conditions, containerStatuses …)")
+def pods_status_raw(namespace: Optional[str] = None, label_selector: Optional[str] = None,
+                    field_selector: Optional[str] = None):
+    """Copies the listed keys of ``pod.status`` unchanged: condition objects with ``lastTransitionTime``,
+    container statuses with ``restartCount``, ``state`` / ``lastState`` (``startedAt``, ``finishedAt``,
+    ``exitCode``, ``reason``). Nothing is converted or summed."""
+    params = {k: v for k, v in {"labelSelector": label_selector, "fieldSelector": field_selector}.items() if v}
+    data = k8s().get(ns_path("/api/v1", namespace, "pods"), params=params)
+    return [{"namespace": p["metadata"]["namespace"], "pod": p["metadata"]["name"],
+             "node": p.get("spec", {}).get("nodeName"),
+             "status": {k: p.get("status", {})[k] for k in POD_STATUS_RAW_KEYS if k in p.get("status", {})}}
+            for p in data["items"]]
+
+
 @app.get("/pods/overview", tags=["core"],
          summary="Usage joined with requests/limits -> utilisation % per pod")
 def pods_overview(namespace: Optional[str] = None, label_selector: Optional[str] = None):
@@ -470,6 +488,14 @@ def nodes():
                     "conditions": {c["type"]: c["status"] for c in st.get("conditions", [])},
                     "addresses": {a["type"]: a["address"] for a in st.get("addresses", [])}})
     return out
+
+
+@app.get("/nodes/status/raw", tags=["core"],
+         summary="Node conditions exactly as Kubernetes returns them (status, lastTransitionTime, lastHeartbeatTime …)")
+def nodes_status_raw():
+    """Copies ``node.status.conditions`` unchanged, one object per condition type."""
+    return [{"node": n["metadata"]["name"], "status": {"conditions": n.get("status", {}).get("conditions", [])}}
+            for n in k8s().get("/api/v1/nodes")["items"]]
 
 
 # --------------------------------------------------------------------------- #

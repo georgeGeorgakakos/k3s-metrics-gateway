@@ -327,8 +327,8 @@
   {
    "type": "trust_raw",
    "title": "Trust inputs, as-is (A1 / A3)",
-   "description": "The A1 / A3 inputs exactly as Kubernetes reports them, one record per subject at each collection, with no conversion: subject=pod: pod phase and, per container, restartCount, ready, state and the last termination reason (/pods/status); subject=node: the node conditions, Ready = True / False / Unknown (/nodes); subject=control-plane: the HTTP status and verbose result of /readyz (/apiserver/health). The record travels in the sample's payload; the optimusdb_trust sink stores it as a trust_raw document with the collection timestamp.",
-   "endpoint": "/pods/status",
+   "description": "The A1 / A3 inputs exactly as Kubernetes reports them, one record per subject at each collection, with no conversion. subject=pod: pod.status phase, conditions (with lastTransitionTime), startTime and containerStatuses (restartCount, state / lastState with startedAt, finishedAt, exitCode, reason) from /pods/status/raw; subject=node: node.status.conditions (status, lastTransitionTime, lastHeartbeatTime, reason, message) from /nodes/status/raw; subject=control-plane: the HTTP status and verbose result of /readyz (/apiserver/health). Gateways older than 0.5.2 lack the /raw endpoints: the collector then falls back to /pods/status and /nodes (fewer fields). The record travels in the sample's payload; the optimusdb_trust sink stores it as a trust_raw document.",
+   "endpoint": "/pods/status/raw",
    "default_interval": "60s",
    "params": {
     "subject": {

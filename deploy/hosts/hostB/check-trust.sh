@@ -30,17 +30,35 @@ for s in [x for x in st["sinks"] if x["type"] == "optimusdb_trust"] or [None]:
     print(f"    raw={s.get('raw')} aggregates={s.get('aggregates')} checks={s.get('checks')} "
           f"records written={s.get('checks_written')} buffered={s.get('checks_buffered')} dropped={s.get('checks_dropped')}")
 
+def _raw_summary(kind, r):
+    """one line per record; handles the native (gateway >= 0.5.2) and the 0.5.0 / 0.5.1 shapes"""
+    if kind == "pod":
+        if "containerStatuses" in r:
+            rc = next((c for c in r.get("conditions") or [] if c.get("type") == "Ready"), {})
+            out = f"phase={r.get('phase')} Ready={rc.get('status')} since {rc.get('lastTransitionTime')}"
+            for c in r.get("containerStatuses") or []:
+                st = c.get("state") or {}
+                s, v = next(iter(st.items()), ("?", {}))
+                since = v.get("startedAt") or v.get("reason") or ""
+                last = (c.get("lastState") or {}).get("terminated") or {}
+                out += f" | {c.get('name')}: restartCount={c.get('restartCount')} {s} {since}"
+                if last:
+                    out += f" last={last.get('reason')}({last.get('exitCode')}) at {last.get('finishedAt')}"
+            return out
+        return f"phase={r.get('phase')} restartCount=" + ",".join(f"{c.get('name')}:{c.get('restartCount')}" for c in r.get("containers") or [])
+    if kind == "node":
+        if isinstance(r.get("conditions"), list):
+            rc = next((c for c in r["conditions"] if c.get("type") == "Ready"), {})
+            return f"Ready={rc.get('status')} since {rc.get('lastTransitionTime')} heartbeat {rc.get('lastHeartbeatTime')}"
+        return f"Ready={r.get('Ready')}"
+    return f"{r.get('endpoint')} http_status={r.get('http_status')} result={r.get('result')!r}"
+
 kind = os.environ["KIND"]
 raw = ui("/api/trust/checks?" + urllib.parse.urlencode({"type": "trust_raw", "limit": 30, **({"kind": kind} if kind else {})}))
 print(f"\n=== A1 / A3 INPUTS AS-IS (trust_raw, newest {len(raw)}) ===============")
 for d in raw:
     r = d.get("raw") or {}
-    if d["subject_kind"] == "pod":
-        v = f"phase={r.get('phase')} restartCount=" + ",".join(f"{c.get('name')}:{c.get('restartCount')}" for c in r.get("containers") or [])
-    elif d["subject_kind"] == "node":
-        v = f"Ready={r.get('Ready')}"
-    else:
-        v = f"/readyz http_status={r.get('http_status')} {r.get('result')!r}"
+    v = _raw_summary(d["subject_kind"], r)
     name = (d["namespace"] + "/" if d["namespace"] else "") + d["subject_name"]
     print(f"  {d['time']:<22}{d['subject_kind']:<14}{name[:50]:<51}{v}")
 

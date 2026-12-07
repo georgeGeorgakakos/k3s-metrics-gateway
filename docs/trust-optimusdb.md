@@ -226,14 +226,22 @@ One per subject, in the shape optimusTrust already reads, overwritten every flus
 
 ### The A1 / A3 inputs as-is (`trust_raw`, 0.5.1)
 
-Three collectors of type `trust_raw` read the native Kubernetes fields through the gateway endpoints that already
-exist (no gateway upgrade needed), and the sink stores each record unchanged with the time of the collection:
+Three collectors of type `trust_raw` read the Kubernetes status objects through the gateway, and the sink stores
+each record unchanged with the time of the collection. From gateway **0.5.2** the pod and node records are the
+Kubernetes objects themselves (`/pods/status/raw`, `/nodes/status/raw`), including the native timestamps that say
+**since when** each state holds; a 0.5.0 / 0.5.1 gateway lacks these endpoints and the collector falls back to
+`/pods/status` and `/nodes` (state only, no timestamps).
 
-| Collector | Every | Gateway endpoint | Kubernetes source | `raw` stored |
+| Collector | Every | Gateway endpoint | Kubernetes source | `raw` stored (gateway 0.5.2) |
 |---|---|---|---|---|
-| `trust-raw-pods` | 60 s | `/pods/status` | `status.phase`, `status.containerStatuses[]` | `phase`, `node`, `startTime`, `containers[]`: `name`, `restartCount`, `ready`, `state`, `lastTerminationReason` |
-| `trust-raw-nodes` | 60 s | `/nodes` | `status.conditions[]` | `Ready` (`True` / `False` / `Unknown`) and every condition with its status |
+| `trust-raw-pods` | 60 s | `/pods/status/raw` | `pod.status` | `node`, `phase`, `startTime`, `conditions[]` (each `type`, `status`, `lastTransitionTime`), `containerStatuses[]` (`name`, `ready`, `started`, `restartCount`, `state` with `running.startedAt` / `waiting.reason` / `terminated.*`, `lastState.terminated` with `exitCode`, `reason`, `startedAt`, `finishedAt`), and `initContainerStatuses`, `reason`, `message` when present |
+| `trust-raw-nodes` | 60 s | `/nodes/status/raw` | `node.status.conditions` | `conditions[]`: each `type` (`Ready`, `MemoryPressure`, …), `status` (`True` / `False` / `Unknown`), `lastTransitionTime`, `lastHeartbeatTime`, `reason`, `message` |
 | `trust-raw-control-plane` | 30 s | `/apiserver/health` | `GET /readyz?verbose` | `endpoint`, `http_status` (200, or the error status), `result` (last line, e.g. `readyz check passed`), `checks` (every line) |
+
+Kubernetes keeps only the current state of each condition and container and the time it last changed; it keeps no
+history. The `trust_raw` series is that history: one snapshot per subject and collection, each carrying the native
+"since" timestamps (`lastTransitionTime`, `startedAt`), so a change between two collections still shows as a new
+timestamp.
 
 One document per subject and collection, never overwritten:
 
@@ -249,13 +257,19 @@ One document per subject and collection, never overwritten:
 | `raw` | see below | the record as collected |
 
 ```json
-{"_id": "raw:epm-server:pod:optimusddc/optimusdb1-6fcb6dc7dc-trjzk:1796576471000", "type": "trust_raw",
- "attribute_ids": ["A1", "A3"], "timestamp_ms": 1796576471000, "time": "2026-12-06T17:01:11Z",
+{"_id": "raw:epm-server:pod:optimusddc/optimusdb1-6fcb6dc7dc-trjzk:1796633011000", "type": "trust_raw",
+ "attribute_ids": ["A1", "A3"], "timestamp_ms": 1796633011000, "time": "2026-12-07T08:43:31Z",
  "subject_kind": "pod", "subject_name": "optimusdb1-6fcb6dc7dc-trjzk", "namespace": "optimusddc", "cluster": "epm-server",
- "raw": {"phase": "Running", "node": "epm-server", "startTime": "2026-12-01T09:12:40Z",
-         "containers": [{"name": "optimusdb", "restartCount": 0, "ready": true, "state": "running",
-                         "lastTerminationReason": null}]}}
+ "raw": {"node": "epm-server", "phase": "Running", "startTime": "2026-12-01T09:12:30Z",
+         "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "2026-12-06T17:03:41Z"}, "…"],
+         "containerStatuses": [{"name": "optimusdb", "ready": true, "started": true, "restartCount": 1,
+                                "state": {"running": {"startedAt": "2026-12-06T17:03:40Z"}},
+                                "lastState": {"terminated": {"exitCode": 137, "reason": "OOMKilled",
+                                              "startedAt": "2026-12-01T09:12:40Z", "finishedAt": "2026-12-06T17:03:05Z"}}}]}}
 ```
+
+A node record (`raw`): `{"conditions": [{"type": "Ready", "status": "True", "lastHeartbeatTime": "2026-12-07T08:42:10Z",
+"lastTransitionTime": "2026-12-01T09:12:40Z", "reason": "KubeletReady", "message": "kubelet is posting ready status"}, …]}`.
 
 The sink's `namespaces` and `exclude_pod_regex` choose which pods are stored; they change nothing in a record.
 The same records also reach EMS, on `/topic/swch_k3s_trust_raw_pod`, `…_node` and `…_apiserver`, with the record as

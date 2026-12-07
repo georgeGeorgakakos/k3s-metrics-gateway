@@ -69,7 +69,7 @@ spec:
         - operator: Exists
       containers:
         - name: vm-power
-          image: ghcr.io/georgegeorgakakos/swch-vm-power:0.5.1
+          image: ghcr.io/georgegeorgakakos/swch-vm-power:0.5.2
           env:
             - name: NODE_NAME
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}

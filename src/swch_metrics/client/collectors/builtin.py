@@ -1,9 +1,11 @@
 """Built-in collectors, one per gateway capability."""
 from __future__ import annotations
 
+import contextvars
 import json
 from typing import Any
 
+from ..gateway import GatewayError
 from ..model import Sample
 from .base import Collector, dig, param, register
 
@@ -344,48 +346,83 @@ class HttpJson(Collector):
         return out
 
 
+_TRUST_RAW_LEGACY: contextvars.ContextVar[bool] = contextvars.ContextVar("trust_raw_legacy", default=False)
+
+
 @register
 class TrustRaw(Collector):
     type = "trust_raw"
     title = "Trust inputs, as-is (A1 / A3)"
     description = ("The A1 / A3 inputs exactly as Kubernetes reports them, one record per subject at each collection, "
-                   "with no conversion: subject=pod: pod phase and, per container, restartCount, ready, state and the "
-                   "last termination reason (/pods/status); subject=node: the node conditions, Ready = True / False / "
-                   "Unknown (/nodes); subject=control-plane: the HTTP status and verbose result of /readyz "
-                   "(/apiserver/health). The record travels in the sample's payload; the optimusdb_trust sink stores it "
-                   "as a trust_raw document with the collection timestamp.")
-    endpoint = "/pods/status"
+                   "with no conversion. subject=pod: pod.status phase, conditions (with lastTransitionTime), startTime "
+                   "and containerStatuses (restartCount, state / lastState with startedAt, finishedAt, exitCode, reason) "
+                   "from /pods/status/raw; subject=node: node.status.conditions (status, lastTransitionTime, "
+                   "lastHeartbeatTime, reason, message) from /nodes/status/raw; subject=control-plane: the HTTP status "
+                   "and verbose result of /readyz (/apiserver/health). Gateways older than 0.5.2 lack the /raw "
+                   "endpoints: the collector then falls back to /pods/status and /nodes (fewer fields). The record "
+                   "travels in the sample's payload; the optimusdb_trust sink stores it as a trust_raw document.")
+    endpoint = "/pods/status/raw"
     default_interval = "60s"
     params_schema = {"subject": param("string", "pod", "Which subjects", enum=["pod", "node", "control-plane"]),
                      "namespace": NS}
     outputs = ["trust_raw_pod", "trust_raw_node", "trust_raw_apiserver"]
-    _PATHS = {"pod": "/pods/status", "node": "/nodes", "control-plane": "/apiserver/health"}
+    _PATHS = {"pod": "/pods/status/raw", "node": "/nodes/status/raw", "control-plane": "/apiserver/health"}
+    _LEGACY = {"pod": "/pods/status", "node": "/nodes"}
+
+    def _subject(self):
+        return self.params.get("subject") or "pod"
 
     def path(self):
-        return self._PATHS.get(self.params.get("subject") or "pod", "/pods/status")
+        if _TRUST_RAW_LEGACY.get():
+            return self._LEGACY[self._subject()]
+        return self._PATHS.get(self._subject(), "/pods/status/raw")
 
     def query(self):
-        if (self.params.get("subject") or "pod") == "pod" and self.params.get("namespace"):
+        if self._subject() == "pod" and self.params.get("namespace"):
             return {"namespace": self.params["namespace"]}
         return {}
 
+    async def collect(self, gw, cluster_labels=None):
+        """Native /raw endpoint; on a gateway without it (HTTP 404) fall back to the 0.5.0 endpoints, per gateway."""
+        legacy = self.state.setdefault("legacy", set())
+        key = gw.cfg.url
+        if key not in legacy:
+            try:
+                return await super().collect(gw, cluster_labels)
+            except GatewayError as e:
+                if "404" not in str(e) or self._subject() not in self._LEGACY:
+                    raise
+                legacy.add(key)
+        token = _TRUST_RAW_LEGACY.set(True)                         # per task: concurrent gateways are not affected
+        try:
+            return await super().collect(gw, cluster_labels)
+        finally:
+            _TRUST_RAW_LEGACY.reset(token)
+
     def transform(self, data):
-        sub = self.params.get("subject") or "pod"
+        sub = self._subject()
         out: list[Sample] = []
         if sub == "pod":
             for p in data or []:
-                raw = {"phase": p.get("phase"), "node": p.get("node"), "startTime": p.get("start_time"),
-                       "containers": [{"name": c.get("name"), "restartCount": c.get("restarts"),
-                                       "ready": c.get("ready"), "state": c.get("state"),
-                                       "lastTerminationReason": c.get("last_termination_reason")}
-                                      for c in p.get("containers") or []]}
+                if "status" in p:                                    # native (gateway >= 0.5.2): as-is
+                    raw = {"node": p.get("node"), **p["status"]}
+                else:                                                # legacy /pods/status
+                    raw = {"phase": p.get("phase"), "node": p.get("node"), "startTime": p.get("start_time"),
+                           "containers": [{"name": c.get("name"), "restartCount": c.get("restarts"),
+                                           "ready": c.get("ready"), "state": c.get("state"),
+                                           "lastTerminationReason": c.get("last_termination_reason")}
+                                          for c in p.get("containers") or []]}
                 out.append(Sample(metric="trust_raw_pod", value=0.0, instance=p["pod"], payload=raw,
                                   labels={"namespace": p["namespace"], "pod": p["pod"], "node": p.get("node") or ""}))
         elif sub == "node":
             for n in data or []:
-                cond = n.get("conditions") or {}
+                if "status" in n:
+                    raw = n["status"]                                # {"conditions": [ {type, status, lastTransitionTime …} ]}
+                else:
+                    cond = n.get("conditions") or {}
+                    raw = {"Ready": cond.get("Ready"), "conditions": cond}
                 out.append(Sample(metric="trust_raw_node", value=0.0, instance=n["node"], labels={"node": n["node"]},
-                                  payload={"Ready": cond.get("Ready"), "conditions": cond}))
+                                  payload=raw))
         else:
             r = (data or {}).get("readyz")
             if isinstance(r, list):

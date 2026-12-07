@@ -32,7 +32,7 @@ spec:
         - operator: Exists
       containers:
         - name: powerjoular
-          image: ghcr.io/georgegeorgakakos/powerjoular-sidecar:0.5.1
+          image: ghcr.io/georgegeorgakakos/powerjoular-sidecar:0.5.2
           env:
             - {name: OUT, value: /textfile/powerjoular.prom}
             - {name: INTERVAL, value: "5"}

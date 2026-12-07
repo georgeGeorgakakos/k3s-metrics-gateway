@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.2: native "since when" timestamps in the A1 / A3 records
+Release notes and short deploy: [docs/release-0.5.2.md](docs/release-0.5.2.md).
+
+- Gateway: `GET /pods/status/raw` and `GET /nodes/status/raw` return the Kubernetes status objects unchanged:
+  pod `phase`, `startTime`, `conditions` (with `lastTransitionTime`), `containerStatuses` (`restartCount`,
+  `state.running.startedAt`, `lastState.terminated` with `exitCode`, `reason`, `startedAt`, `finishedAt`); node
+  `conditions` (`status`, `lastTransitionTime`, `lastHeartbeatTime`, `reason`, `message`).
+- Collector `trust_raw` reads them and stores them as-is in `trust_raw.raw`; on a 0.5.0 / 0.5.1 gateway it falls back
+  to `/pods/status` and `/nodes` (remembered per gateway).
+- `kbtrust-query.sh` and `check-trust.sh` show `Ready=True since …`, `running <startedAt>`, the last termination.
+
 ## 0.5.1: A1 / A3 inputs stored as-is in OptimusDB
 Release notes and short deploy: [docs/release-0.5.1.md](docs/release-0.5.1.md).
 

@@ -20,7 +20,7 @@ def client(monkeypatch, fake_k8s):
     "/health", "/capabilities", "/pods/usage", "/pods/usage?sort=memory", "/nodes/usage", "/pods/stats",
     "/nodes/n1/summary", "/nodes/n1/cadvisor?metric=container_cpu_cfs&namespace=default",
     "/cadvisor?metric=container_cpu", "/nodes/n1/resource", "/nodes/n1/probes", "/nodes/n1/kubelet",
-    "/pods/status", "/pods/overview", "/events", "/nodes", "/apiserver/metrics?metric=container",
+    "/pods/status", "/pods/status/raw", "/nodes/status/raw", "/pods/overview", "/events", "/nodes", "/apiserver/metrics?metric=container",
     "/apiserver/health", "/raw?path=/api/v1/pods", "/topology", "/endpoints", "/status", "/openapi.json",
 ])
 def test_endpoints_ok(client, url):
@@ -154,3 +154,14 @@ def test_behind_path_prefix(monkeypatch, fake_k8s):
         assert c.get("/openapi.json").status_code == 200
         assert c.get("/pods/usage").status_code == 401
         assert c.get("/pods/usage", headers={"X-API-Key": "s3cret"}).status_code == 200
+
+
+def test_status_raw_is_verbatim(client, fake_k8s):
+    pods = fake_k8s.get("/api/v1/pods")["items"]
+    raw = client.get("/pods/status/raw").json()
+    assert raw[0]["pod"] == pods[0]["metadata"]["name"] and raw[0]["node"] == pods[0]["spec"].get("nodeName")
+    assert raw[0]["status"]["containerStatuses"] == pods[0]["status"]["containerStatuses"]
+    assert raw[0]["status"]["phase"] == pods[0]["status"]["phase"] and "qosClass" not in raw[0]["status"]
+    nodes = fake_k8s.get("/api/v1/nodes")["items"]
+    nr = client.get("/nodes/status/raw").json()
+    assert nr[0] == {"node": nodes[0]["metadata"]["name"], "status": {"conditions": nodes[0]["status"]["conditions"]}}

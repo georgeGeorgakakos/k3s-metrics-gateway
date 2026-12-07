@@ -63,20 +63,34 @@ if mode == "count":
 print(f"# {len(d)} documents  criteria={json.dumps(crit)}")
 if not d:
     sys.exit(0)
+def _raw_summary(kind, r):
+    """one line per record; handles the native (gateway >= 0.5.2) and the 0.5.0 / 0.5.1 shapes"""
+    if kind == "pod":
+        if "containerStatuses" in r:
+            rc = next((c for c in r.get("conditions") or [] if c.get("type") == "Ready"), {})
+            out = f"phase={r.get('phase')} Ready={rc.get('status')} since {rc.get('lastTransitionTime')}"
+            for c in r.get("containerStatuses") or []:
+                st = c.get("state") or {}
+                s, v = next(iter(st.items()), ("?", {}))
+                since = v.get("startedAt") or v.get("reason") or ""
+                last = (c.get("lastState") or {}).get("terminated") or {}
+                out += f" | {c.get('name')}: restartCount={c.get('restartCount')} {s} {since}"
+                if last:
+                    out += f" last={last.get('reason')}({last.get('exitCode')}) at {last.get('finishedAt')}"
+            return out
+        return f"phase={r.get('phase')} restartCount=" + ",".join(f"{c.get('name')}:{c.get('restartCount')}" for c in r.get("containers") or [])
+    if kind == "node":
+        if isinstance(r.get("conditions"), list):
+            rc = next((c for c in r["conditions"] if c.get("type") == "Ready"), {})
+            return f"Ready={rc.get('status')} since {rc.get('lastTransitionTime')} heartbeat {rc.get('lastHeartbeatTime')}"
+        return f"Ready={r.get('Ready')}"
+    return f"{r.get('endpoint')} http_status={r.get('http_status')} result={r.get('result')!r}"
 if all(x.get("type") == "trust_raw" for x in d):
     print(f"{'TIME':<22}{'CLUSTER':<16}{'KIND':<14}{'SUBJECT':<52}RAW (as collected)")
     for x in sorted(d, key=lambda x: (x.get("timestamp_ms", 0), x.get("subject_kind", ""), x.get("subject_name", ""))):
-        r = x.get("raw") or {}
-        if x.get("subject_kind") == "pod":
-            raw = f"phase={r.get('phase')} restartCount=" + ",".join(f"{c.get('name')}:{c.get('restartCount')}" for c in r.get("containers") or [])
-            last = [c.get("lastTerminationReason") for c in r.get("containers") or [] if c.get("lastTerminationReason")]
-            raw += f" lastTerminationReason={','.join(last)}" if last else ""
-        elif x.get("subject_kind") == "node":
-            raw = f"Ready={r.get('Ready')}"
-        else:
-            raw = f"{r.get('endpoint')} http_status={r.get('http_status')} result={r.get('result')!r}"
         name = (x.get("namespace") + "/" if x.get("namespace") else "") + str(x.get("subject_name", ""))
-        print(f"{x.get('time', ''):<22}{str(x.get('cluster', ''))[:15]:<16}{x.get('subject_kind', ''):<14}{name[:51]:<52}{raw}")
+        print(f"{x.get('time', ''):<22}{str(x.get('cluster', ''))[:15]:<16}{x.get('subject_kind', ''):<14}{name[:51]:<52}"
+              f"{_raw_summary(x.get('subject_kind'), x.get('raw') or {})}")
     sys.exit(0)
 if all(x.get("type") == "trust_check" for x in d):
     print(f"{'TIME':<22}{'METRIC':<30}{'CLUSTER':<16}{'KIND':<14}{'SUBJECT':<52}{'VALUE':>12}")

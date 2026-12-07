@@ -340,3 +340,52 @@ def test_trust_raw_collector_and_api(tmp_path, monkeypatch):
         assert by["control-plane"]["raw"] == {"endpoint": "/readyz", "http_status": 500, "result": "[-]etcd failed",
                                               "checks": []}
         assert c.get("/api/trust").json() == []                 # no computed A1 / A3 by default
+
+
+def test_trust_raw_native_fields_and_legacy_fallback(monkeypatch):
+    from swch_metrics.client.collectors.base import build as make_collector
+    from swch_metrics.client.config import CollectorCfg, GatewayCfg
+    from swch_metrics.client.gateway import GatewayClient
+    cond = [{"type": "Ready", "status": "True", "lastHeartbeatTime": "2026-12-07T08:42:10Z",
+             "lastTransitionTime": "2026-12-01T09:12:40Z", "reason": "KubeletReady", "message": "kubelet is posting ready status"}]
+    cs = [{"name": "optimusdb", "ready": True, "restartCount": 1, "started": True,
+           "state": {"running": {"startedAt": "2026-12-06T17:03:40Z"}},
+           "lastState": {"terminated": {"exitCode": 137, "reason": "OOMKilled", "startedAt": "2026-12-01T09:12:40Z",
+                                        "finishedAt": "2026-12-06T17:03:05Z"}}}]
+    native = {"/pods/status/raw": [{"namespace": "optimusddc", "pod": "db-1", "node": "n1",
+                                    "status": {"phase": "Running", "startTime": "2026-12-01T09:12:30Z", "containerStatuses": cs,
+                                               "conditions": [{"type": "Ready", "status": "True",
+                                                               "lastTransitionTime": "2026-12-06T17:03:41Z"}]}}],
+              "/nodes/status/raw": [{"node": "n1", "status": {"conditions": cond}}]}
+    legacy = {"/pods/status": [{"namespace": "optimusddc", "pod": "db-1", "node": "n1", "phase": "Running",
+                                "containers": [{"name": "optimusdb", "restarts": 1, "ready": True, "state": "running",
+                                                "last_termination_reason": "OOMKilled"}]}],
+              "/nodes": [{"node": "n1", "conditions": {"Ready": "True"}}]}
+    seen = []
+
+    def gw_new(req):
+        seen.append(req.url.path)
+        return httpx.Response(200, json=native[req.url.path])
+
+    def gw_old(req):
+        seen.append(req.url.path)
+        return httpx.Response(200, json=legacy[req.url.path]) if req.url.path in legacy else httpx.Response(404, json={})
+
+    def collect(subject, handler):
+        monkeypatch.setattr(GatewayClient, "transport", httpx.MockTransport(handler))
+        col = make_collector(CollectorCfg(id="trust-raw-" + subject, type="trust_raw", params={"subject": subject}), C.ClientConfig())
+        gw = GatewayClient(GatewayCfg(id="g", url="http://gw.test"))
+        return col, run(col.collect(gw))
+
+    _, s = collect("pod", gw_new)
+    assert s[0].payload == {"node": "n1", **native["/pods/status/raw"][0]["status"]}          # verbatim
+    assert s[0].payload["containerStatuses"][0]["lastState"]["terminated"]["finishedAt"] == "2026-12-06T17:03:05Z"
+    _, s = collect("node", gw_new)
+    assert s[0].payload == {"conditions": cond}
+    seen.clear()
+    col, s = collect("pod", gw_old)                                                          # 0.5.0 gateway
+    assert seen == ["/pods/status/raw", "/pods/status"] and s[0].payload["phase"] == "Running"
+    assert s[0].source == "/pods/status"
+    seen.clear()
+    run(col.collect(GatewayClient(GatewayCfg(id="g", url="http://gw.test"))))
+    assert seen == ["/pods/status"]                                                          # remembered per gateway
