@@ -57,16 +57,24 @@ NATIVE_PREFIXES: tuple[str, ...] = tuple(p for p in os.getenv("ENERGY_NATIVE_PRE
     "ipmi_power_watts",              # BMC power sensors, watts (IPMI SDR)
     "nvidia_smi_power_draw_watts",   # GPU power, watts (NVML)
     "energy_power_source_info",      # what the energy-probe detected on the node
+    "pipower_",                      # pipower with backend="pmic" only (Pi 5 family: sum of PMIC rail V x I)
 ))).split(",") if p)
 # Estimates made by ready-made tools on the node, passed through like native readings but only via
-# /energy/estimates: PowerJoular (Raspberry Pi 4 and older), Cloud Energy (swch-vm-power, nodes in VMs).
-DERIVED_PREFIXES: tuple[str, ...] = ("powerjoular_", "cloud_energy_")
+# /energy/estimates: pipower with backend="model" and PowerJoular (Raspberry Pi 4 and older), Cloud Energy
+# (swch-vm-power, nodes in VMs).
+DERIVED_PREFIXES: tuple[str, ...] = ("pipower_", "powerjoular_", "cloud_energy_")
 CLOUD_ENERGY_POWER = "cloud_energy_power_watts"
+# pipower (PiEnergyMetrics_estimator) labels every series with how it got the value: backend="pmic" is a
+# measurement (Pi 5 / 500 / CM5), backend="model" an estimate (Pi 4 / 400 / 3). pipower_up / pipower_info of a
+# node where pipower could not start carry backend="none" and are served with the estimates.
+PIPOWER_PREFIX = "pipower_"
+PIPOWER_MEASURED_BACKENDS = ("pmic",)
 
 # Units are read from the metric name (Prometheus naming convention), never computed.
 _UNITS = (("_joules_total", "J"), ("_joules", "J"), ("_watts", "W"), ("_watt", "W"),
           ("_volts", "V"), ("_amps", "A"), ("_watt_hours_total", "Wh"),
-          ("_watt_minutes_total", "Wmin"), ("_kilowatt_hours_total", "kWh"))
+          ("_watt_minutes_total", "Wmin"), ("_kilowatt_hours_total", "kWh"), ("_megahertz", "MHz"),
+          ("_celsius", "Cel"), ("_ratio", "1"), ("_seconds", "s"))
 
 # Cloud Carbon Footprint coefficients (W per vCPU at 0 % and 100 % utilisation) per provider,
 # used only by the derived layer. Source: cloudcarbonfootprint.org/docs/methodology.
@@ -165,6 +173,9 @@ def _samples_from(pod: dict[str, Any], text: str, prefixes: tuple[str, ...], qua
                 continue
             if metric and not s.name.startswith(metric):
                 continue
+            if s.name.startswith(PIPOWER_PREFIX) and \
+                    (s.labels.get("backend") in PIPOWER_MEASURED_BACKENDS) != (quality == "measured"):
+                continue                     # pipower: measured readings in one layer, estimates in the other
             out.append({"node": pod["node"], "exporter": pod["exporter"], "name": s.name,
                         "labels": dict(s.labels), "value": s.value, "type": fam.type,
                         "unit": unit_of(s.name), "quality": quality})
@@ -323,8 +334,12 @@ def estimates(k, nodes_usage: list[dict[str, Any]], node_capacity: dict[str, dic
     targets = {n for n, s in sources.items() if not s["has_native_power"]}
     out: list[dict[str, Any]] = []
 
-    rpi = {n for n in targets if sources[n].get("board") == "rpi"}
+    rpi = {n for n in targets if sources[n].get("board") in ("rpi", "rpi5")}
     if rpi:
+        pp = collect(k, DERIVED_PREFIXES, "estimated", metric=PIPOWER_PREFIX)
+        for s in pp["samples"]:
+            if s["node"] in rpi:
+                out.append(dict(s, method="pipower-model"))
         pj = collect(k, DERIVED_PREFIXES, "estimated", metric="powerjoular_")
         for s in pj["samples"]:
             if s["node"] in rpi:

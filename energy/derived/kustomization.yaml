@@ -4,6 +4,9 @@ kind: Kustomization
 # gateway (render_manifest.py --energy-derived) to expose /energy/estimates.
 # 21-vm-power: Cloud Energy model for nodes in VMs. Without it, the gateway falls back to its CCF
 # estimate from metrics-server data (no pod needed).
+# 22-pipower: pipower (PiEnergyMetrics_estimator) on every Raspberry Pi: PMIC measurement on the Pi 5 family,
+# model estimate on the Pi 4 and older. 20-powerjoular is the alternative estimator for the Pi 4 and older.
 resources:
   - 20-powerjoular.yaml
   - 21-vm-power.yaml
+  - 22-pipower.yaml

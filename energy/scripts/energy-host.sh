@@ -112,7 +112,7 @@ k3s() {
     [ -n "$ip" ] || continue
     echo "# $name  http://$ip:$port/metrics"
     curl -s --max-time 5 "http://$ip:$port/metrics" |
-      grep -E '^(node_rapl_|node_hwmon_(power|in_volts|curr_amps)|pi_pmic_rail_|ipmi_dcmi_power|ipmi_power_watts|nvidia_smi_power_draw|energy_power_source_info|powerjoular_)' || echo "  (no energy series)"
+      grep -E '^(node_rapl_|node_hwmon_(power|in_volts|curr_amps)|pi_pmic_rail_|ipmi_dcmi_power|ipmi_power_watts|nvidia_smi_power_draw|energy_power_source_info|powerjoular_|pipower_)' || echo "  (no energy series)"
   done
 }
 

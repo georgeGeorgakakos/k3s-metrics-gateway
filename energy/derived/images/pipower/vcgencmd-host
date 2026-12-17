@@ -1,0 +1,4 @@
+#!/bin/sh
+# The host's vcgencmd, run inside the host root (mounted read-only at $HOST_ROOT) so that its libraries and
+# /dev/vcio are the host's. pipower calls this through PIPOWER_VCGENCMD.
+exec chroot "${HOST_ROOT:-/host}" "${HOST_VCGENCMD:-/usr/bin/vcgencmd}" "$@"

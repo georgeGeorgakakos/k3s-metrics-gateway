@@ -12,7 +12,7 @@ There are two layers, and they are never mixed:
 | Layer | What | Where | Label |
 |---|---|---|---|
 | **Native** (default) | Values exactly as the hardware or its vendor tool reports them: RAPL joule counters, PMIC / INA3221 rail volts and amps, BMC and GPU watts, smart-plug watts. No calculation anywhere. | `GET /energy/metrics`, `GET /energy/plugs` | `quality="measured"` |
-| **Derived** (optional) | Estimates for nodes that have **no** native source: on VMs the Cloud Energy model (XGBoost on SPECpower, `swch-vm-power`), with the Cloud Carbon Footprint model as fallback; PowerJoular on Raspberry Pi 4 and older. | `GET /energy/estimates` (needs `ENERGY_DERIVED=true`) | `quality="estimated"`, `method=…` |
+| **Derived** (optional) | Estimates for nodes that have **no** native source: on VMs the Cloud Energy model (XGBoost on SPECpower, `swch-vm-power`), with the Cloud Carbon Footprint model as fallback; pipower (PiEnergyMetrics_estimator, default) or PowerJoular on Raspberry Pi 4 and older. | `GET /energy/estimates` (needs `ENERGY_DERIVED=true`) | `quality="estimated"`, `method=…` |
 
 Full description of the estimates, why VMs have no native source, and ready-made alternatives: [docs/energy-estimates.md](../docs/energy-estimates.md).
 End to end (once per cluster, automatic per node, path to EMS): [docs/energy-e2e.md](../docs/energy-e2e.md).
@@ -34,7 +34,7 @@ comes straight from the hardware.
 | NVIDIA Jetson | INA3221 power monitor (hwmon) | node-exporter `hwmon` (03) | `node_hwmon_in_volts`, `node_hwmon_curr_amps`, `node_hwmon_sensor_label` (rail names) | V, A per rail |
 | NVIDIA data-centre / desktop GPU | NVML (`nvidia-smi`) | nvidia-gpu-exporter (06) | `nvidia_smi_power_draw_watts` | W per GPU |
 | Any device behind a smart plug | Plug's own meter (Shelly Gen1/Gen2, Tasmota) | gateway reads the plug (07) | `smartplug_power_watts`, `smartplug_energy_watt_hours_total`, … | W, Wh / Wmin / kWh |
-| Raspberry Pi 4 / 3 / Zero | **none** | smart plug (07), or derived: PowerJoular (`derived/20`) | `powerjoular_total_power_watts` | W, *estimated* |
+| Raspberry Pi 4 / 3 / Zero | **none** | smart plug (07), or derived: pipower (`derived/22`, default) or PowerJoular (`derived/20`) | `pipower_power_watts{backend="model"}`, `powerjoular_total_power_watts` | W, *estimated* |
 | Cloud VM (EC2, Azure VM, GCE, OpenStack) | **none**: the hypervisor hides RAPL and there is no BMC access | derived: swch-vm-power, Cloud Energy model (`derived/21`); fallback: gateway, CCF model | `cloud_energy_power_watts`; fallback `energy_estimated_power_watts` | W, *estimated* |
 | On-prem VM | **none per VM** (the host's RAPL / BMC measure the whole host) | measure the hypervisor host instead | – | – |
 
@@ -107,10 +107,12 @@ energy/
 │   ├── 10-networkpolicy.yaml      exporters reachable only from the gateway
 │   └── kustomization.yaml
 ├── derived/                       DERIVED layer (optional): kubectl apply -k energy/derived
-│   ├── 20-powerjoular.yaml        Raspberry Pi 4 and older
+│   ├── 20-powerjoular.yaml        Raspberry Pi 4 and older (optional since 0.6.0)
+│   ├── 22-pipower.yaml            pipower on every Raspberry Pi (PMIC on Pi 5, model on Pi 4): docs/energy-pipower.md
 │   ├── 21-vm-power.yaml           nodes in VMs: Cloud Energy model + per-node host description
 │   ├── hosts.example.yaml         host descriptions for swch-vm-power (masked / cloud / ARM CPUs)
 │   ├── images/powerjoular-sidecar/  PowerJoular 2.0.0 image (built by the release workflow, arm64)
+│   ├── images/pipower/            pipower image (PiEnergyMetrics_estimator at a pinned commit; arm64 + amd64)
 │   ├── images/vm-power/           swch-vm-power image (built by the release workflow)
 │   └── kustomization.yaml
 ├── optional/

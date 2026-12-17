@@ -1,0 +1,94 @@
+# pipower (PiEnergyMetrics_estimator) on every Raspberry Pi node: one power reading per node from OS-level
+# commands only, no extra hardware. https://github.com/georgeGeorgakakos/PiEnergyMetrics_estimator
+#   Raspberry Pi 5 / 500 / CM5   backend=pmic   sum of the PMIC rails' V x I     -> /energy/metrics,   quality=measured
+#   Raspberry Pi 4 / 400 / 3     backend=model  P_idle + dP * u * f/f_max * (V/V_max)^2
+#                                                                                 -> /energy/estimates, quality=estimated,
+#                                                                                    method=pipower-model
+# Every sample of `pipower watch --format json` is copied unchanged into pipower.prom in the node_exporter
+# textfile folder (pipower_power_watts, _cpu_utilization_ratio, _arm_frequency_megahertz, _core_volts,
+# _soc_temperature_celsius, _throttled_flags, _sample_timestamp_seconds, pipower_info, pipower_up).
+# Image: built by the release workflow from images/pipower (pipower pinned to a commit), linux/arm64 + amd64.
+# Needs a 64-bit OS on the Pi and the host's vcgencmd (/usr/bin/vcgencmd: Raspberry Pi OS, DietPi).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swch-energy-pipower
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/part-of: swarmchestrate
+data:
+  # Model constants per node for the Pi 4 and older (the Pi 5 family measures and needs none).
+  # Without an entry pipower uses its published profile for the board (pipower profiles, docs/CONSTANTS.md),
+  # or the host's /etc/pipower/config.json written by `sudo PIPOWER_CONFIG=/etc/pipower/config.json pipower calibrate`.
+  # An entry here wins over both. Keys: p_idle, p_max (W), v_max (V), profile, backend (auto | pmic | model).
+  nodes.yaml: |
+    default: {}
+    nodes: {}
+    # nodes:
+    #   pi4-01: {p_idle: 2.6, p_max: 6.3, v_max: 0.9}   # measured once with a USB-C meter or a smart plug
+    #   pi4-02: {profile: pi4-rpiltd}
+    #   pi0-01: {p_idle: 0.7, p_max: 1.2}               # boards without a published profile need both values
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: pipower
+  namespace: swch-energy
+  labels:
+    app.kubernetes.io/name: pipower
+    app.kubernetes.io/part-of: swarmchestrate
+    swarmchestrate.eu/energy-layer: derived
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pipower
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pipower
+        app.kubernetes.io/part-of: swarmchestrate
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: feature.node.kubernetes.io/energy-board, operator: In, values: [rpi, rpi5]}
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: pipower
+          image: ghcr.io/georgegeorgakakos/pipower:0.6.0
+          env:
+            - {name: OUT, value: /textfile/pipower.prom}
+            - {name: INTERVAL, value: "5"}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - {name: NODES_FILE, value: /etc/swch-pipower/nodes.yaml}
+            - {name: PIPOWER_CONFIG, value: /host/etc/pipower/config.json}
+            - {name: HOST_VCGENCMD, value: /usr/bin/vcgencmd}
+            - {name: HOME, value: /tmp}
+          securityContext:
+            # privileged for /dev/vcio (vcgencmd) and /proc/device-tree/model (the container runtime masks
+            # /sys/firmware otherwise); runs as root for chroot into the read-only host root.
+            privileged: true
+            runAsUser: 0
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 96Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: nodes, mountPath: /etc/swch-pipower, readOnly: true}
+            - {name: hostroot, mountPath: /host, readOnly: true}
+            - {name: textfile, mountPath: /textfile}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 4Mi}
+        - name: nodes
+          configMap: {name: swch-energy-pipower, optional: true}
+        - name: hostroot
+          hostPath: {path: /, type: Directory}
+        - name: textfile
+          hostPath: {path: /var/lib/swch-energy/textfile, type: DirectoryOrCreate}

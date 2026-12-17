@@ -381,3 +381,59 @@ def test_ccf_arm_nodes_use_graviton_coefficients(monkeypatch, k):
     assert by["vm-1"]["labels"]["coefficients"] == "aws"
     assert E.coefficient_set("k3s", "amd64") == "aws" and E.coefficient_set("azure", None) == "azure"
     assert E.coefficient_set("gce", "arm64") == "arm-graviton"
+
+
+# ------------------------------------------------------------------ pipower (PiEnergyMetrics_estimator)
+PIPOWER_PI5 = """# TYPE pipower_up gauge
+pipower_up{backend="pmic"} 1
+# TYPE pipower_info gauge
+pipower_info{backend="pmic",board="Raspberry Pi 5 Model B Rev 1.0",profile="Raspberry Pi 5 (Active Cooler)"} 1
+# TYPE pipower_power_watts gauge
+pipower_power_watts{backend="pmic"} 1.92408409473923
+# TYPE pipower_soc_temperature_celsius gauge
+pipower_soc_temperature_celsius{backend="pmic"} 48.2
+"""
+PIPOWER_PI4 = """# TYPE pipower_up gauge
+pipower_up{backend="model"} 1
+# TYPE pipower_power_watts gauge
+pipower_power_watts{backend="model"} 2.6362745098039215
+# TYPE pipower_cpu_utilization_ratio gauge
+pipower_cpu_utilization_ratio{backend="model"} 0.009803921568627416
+# TYPE pipower_arm_frequency_megahertz gauge
+pipower_arm_frequency_megahertz{backend="model"} 1500.0
+# TYPE pipower_throttled_flags gauge
+pipower_throttled_flags{backend="model"} 0
+"""
+
+
+@pytest.fixture
+def pipower_text(monkeypatch):
+    monkeypatch.setitem(TEXT, "10.42.0.11:9100", TEXT["10.42.0.11:9100"] + PIPOWER_PI5)
+    monkeypatch.setitem(TEXT, "10.42.0.12:9100", PIPOWER_PI4)
+
+
+def test_pipower_pmic_is_native_model_is_estimate(client, monkeypatch, pipower_text):
+    native = {(x["node"], x["name"]): x for x in client.get("/energy/metrics").json()["samples"]}
+    p5 = native[("pi5-1", "pipower_power_watts")]
+    assert p5["value"] == 1.92408409473923 and p5["unit"] == "W" and p5["quality"] == "measured"
+    assert p5["labels"] == {"backend": "pmic"}
+    assert native[("pi5-1", "pipower_soc_temperature_celsius")]["unit"] == "Cel"
+    assert native[("pi5-1", "pipower_info")]["labels"]["board"].startswith("Raspberry Pi 5")
+    assert not [s for (n, _), s in native.items() if n == "pi4-1"]          # model values are not native
+    monkeypatch.setenv("ENERGY_DERIVED", "true")
+    est = client.get("/energy/estimates").json()["samples"]
+    by = {(x["node"], x["name"]): x for x in est}
+    p4 = by[("pi4-1", "pipower_power_watts")]
+    assert p4["value"] == 2.6362745098039215 and p4["quality"] == "estimated" and p4["method"] == "pipower-model"
+    assert by[("pi4-1", "pipower_arm_frequency_megahertz")]["unit"] == "MHz"
+    assert by[("pi4-1", "pipower_cpu_utilization_ratio")]["value"] == 0.009803921568627416
+    assert not [x for x in est if x["node"] == "pi5-1"]                      # measured nodes are never estimated
+
+
+def test_pipower_collector_keeps_backend_and_method(monkeypatch, pipower_text, k):
+    monkeypatch.setattr(E, "http_get", fake_http_get)
+    monkeypatch.setenv("ENERGY_DERIVED", "true")
+    res = E.estimates(k, [], {})
+    s = next(x for x in res["samples"] if x["name"] == "pipower_power_watts")
+    text = E.to_exposition([s])
+    assert 'backend="model"' in text and 'method="pipower-model"' in text and 'quality="estimated"' in text

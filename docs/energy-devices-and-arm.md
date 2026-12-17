@@ -9,15 +9,17 @@ first, and how to check it. The general description of the estimates is in
 
 | Device / node | Native source | What runs there (namespace `swch-energy`) | Metric families | Quality | Method |
 |---|---|---|---|---|---|
-| **Raspberry Pi 5** | PMIC (on-board power management chip) | energy-probe, node-exporter, **pi5-pmic** | `pi_pmic_rail_volts`, `pi_pmic_rail_amps` per rail | measured | none (values copied) |
+| **Raspberry Pi 5** | PMIC (on-board power management chip) | energy-probe, node-exporter, **pi5-pmic**, **pipower** (0.6.0) | `pi_pmic_rail_volts`, `pi_pmic_rail_amps` per rail; `pipower_power_watts{backend="pmic"}` (sum of rail V×I, by pipower) | measured | none (values copied) |
 | **NVIDIA Jetson** | INA3221 current/voltage monitors | energy-probe, node-exporter (hwmon) | `node_hwmon_in_volts`, `node_hwmon_curr_amps` per rail | measured | none (values copied) |
 | **Raspberry Pi 4 / 400 / 3 / 2 / Zero W**, with a smart plug | none on the board; the plug measures at the wall | energy-probe, node-exporter; the gateway reads the plug | `smartplug_power_watts`, `smartplug_energy_*_total` | measured | none (values copied) |
-| **Raspberry Pi 4 / 400 / 3 / 2 / Zero W**, no plug | none | energy-probe, node-exporter, **powerjoular** | `powerjoular_total_power_watts`, `powerjoular_cpu_power_watts` | estimated | `powerjoular` |
+| **Raspberry Pi 4 / 400 / 3 / 2 / Zero W**, no plug | none | energy-probe, node-exporter, **pipower** (0.6.0, default); **powerjoular** with `POWERJOULAR=on` | `pipower_power_watts{backend="model"}`; `powerjoular_total_power_watts`, `powerjoular_cpu_power_watts` | estimated | `pipower-model`; `powerjoular` |
 | **ARM server, bare metal** (e.g. Ampere Altra) with BMC or hwmon power | BMC (IPMI DCMI) or hwmon power sensor | energy-probe, node-exporter, ipmi-exporter if BMC | `ipmi_dcmi_power_consumption_watts`, `node_hwmon_power_*` | measured | none |
 | **ARM server without a sensor, or ARM cloud VM** (AWS Graviton, Azure/GCP/OCI Ampere) | none | energy-probe, node-exporter, **swch-vm-power** | `energy_estimated_power_watts` (gateway); `cloud_energy_*` only if the host is described | estimated | `ccf-linear` with ARM coefficients; `cloud-energy-xgboost` with a host description |
 
 Every node always gets `energy_power_source_info{source,board,gpu,bmc} 1` from the energy-probe, which says
 what was detected. A node with a native source is never estimated.
+
+From release 0.6.0 every Raspberry Pi also runs **pipower** ([PiEnergyMetrics_estimator](https://github.com/georgeGeorgakakos/PiEnergyMetrics_estimator)): see [energy-pipower.md](energy-pipower.md).
 
 ## 2. Prerequisites on every ARM or edge node
 

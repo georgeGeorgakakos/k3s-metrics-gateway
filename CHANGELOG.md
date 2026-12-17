@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0: pipower (PiEnergyMetrics_estimator) on every Raspberry Pi node
+Release notes and short deploy: [docs/release-0.6.0.md](docs/release-0.6.0.md); details: [docs/energy-pipower.md](docs/energy-pipower.md).
+
+- New DaemonSet `pipower` (`energy/derived/22-pipower.yaml`) on nodes labelled `energy-board=rpi` or `rpi5`; image
+  `ghcr.io/georgegeorgakakos/pipower` (pipower from PiEnergyMetrics_estimator at a pinned commit, linux/arm64 + amd64).
+  Every `pipower watch --format json` sample is copied unchanged into `pipower.prom` (`pipower_power_watts`,
+  `_cpu_utilization_ratio`, `_arm_frequency_megahertz`, `_core_volts`, `_soc_temperature_celsius`,
+  `_throttled_flags`, `_sample_timestamp_seconds`, `pipower_info`, `pipower_up`), each labelled `backend`.
+- Gateway: `backend="pmic"` (Pi 5 / 500 / CM5) is served by `/energy/metrics` as `quality="measured"`;
+  `backend="model"` (Pi 4 and older) by `/energy/estimates` as `quality="estimated"`, `method="pipower-model"`.
+  Units added for `_megahertz`, `_celsius`, `_ratio`, `_seconds`.
+- Per-node model constants in ConfigMap `swch-energy-pipower` (`PIPOWER_FILE=` in `deploy-energy.sh`), or the
+  host's `/etc/pipower/config.json` from `pipower calibrate`.
+- `deploy-energy.sh`: new step 5 (pipower, `PIPOWER=on` by default); PowerJoular is now optional
+  (`POWERJOULAR=on`, default off); the result shows pipower per Pi.
+- CI builds the pipower image and runs it against pipower's fake `vcgencmd` (Pi 4 and Pi 5); the release builds it.
+
 ## 0.5.3: swch-vm-power fix
 Release notes and short deploy: [docs/release-0.5.3.md](docs/release-0.5.3.md).
 

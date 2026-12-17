@@ -49,9 +49,9 @@ When a node joins the cluster (`k3s agent`), nothing is run by hand:
 |---|---|---|---|
 | Cloud or private-cloud **VM** | swch-vm-power | Cloud Energy; CCF if the host CPU is not recognised | estimated |
 | **x86 bare metal** | node-exporter rapl; ipmi-exporter / GPU exporter if present | RAPL joules, BMC watts, GPU watts | measured |
-| **Raspberry Pi 5** | pi5-pmic | PMIC rail volts and amps | measured |
+| **Raspberry Pi 5** | pi5-pmic, pipower | PMIC rail volts and amps; pipower: their sum in W | measured |
 | **Jetson** | node-exporter hwmon | INA3221 rail volts and amps | measured |
-| **Raspberry Pi 4 and older** | powerjoular (and a smart plug if configured) | PowerJoular watts (plug: watts at the wall) | estimated (plug: measured) |
+| **Raspberry Pi 4 and older** | pipower (PowerJoular with `POWERJOULAR=on`; a smart plug if configured) | pipower model watts (plug: watts at the wall) | estimated (plug: measured) |
 | **ARM server with BMC** | ipmi-exporter | BMC watts | measured |
 | **ARM VM / ARM server without sensor** | swch-vm-power | CCF with ARM coefficients | estimated |
 

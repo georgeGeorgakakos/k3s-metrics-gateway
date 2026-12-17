@@ -67,3 +67,24 @@ jobs:
           tags: powerjoular-sidecar:ci
       - name: powerjoular-sidecar contains the PowerJoular binary
         run: docker run --rm --entrypoint /bin/sh powerjoular-sidecar:ci -c 'test -x /usr/local/bin/powerjoular && ls -l /usr/local/bin/powerjoular'
+      - name: Build pipower image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: energy/derived/images/pipower
+          push: false
+          load: true
+          tags: pipower:ci
+      - name: pipower writes its samples (fake Pi 4 and Pi 5 from the pipower repository's test fixtures)
+        run: |
+          for b in pi4 pi5; do
+            mkdir -p /tmp/pp-$b && chmod 777 /tmp/pp-$b
+            docker run -d --name pp-$b -e INTERVAL=1 -e FAKE_BOARD=$b \
+              -e PIPOWER_VCGENCMD=/opt/pipower-src/tests/bin/vcgencmd \
+              -e PIPOWER_MODEL_FILE=/opt/pipower-src/tests/fixtures/model_$b \
+              -e FAKE_PMIC_FILE=/opt/pipower-src/tests/fixtures/pmic_pi5.txt \
+              -v /tmp/pp-$b:/textfile pipower:ci
+            for i in $(seq 1 30); do grep -q '^pipower_power_watts' /tmp/pp-$b/pipower.prom 2>/dev/null && break; sleep 1; done
+            docker logs pp-$b; cat /tmp/pp-$b/pipower.prom; docker rm -f pp-$b
+          done
+          grep -q '^pipower_power_watts{backend="model"}' /tmp/pp-pi4/pipower.prom
+          grep -q '^pipower_power_watts{backend="pmic"}' /tmp/pp-pi5/pipower.prom
