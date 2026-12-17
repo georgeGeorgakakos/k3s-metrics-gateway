@@ -22,7 +22,7 @@
 #   6 powerjoular  energy/derived/20-powerjoular.yaml (POWERJOULAR=on) on energy-board=rpi (Pi 4 and older)
 #   7 check        per node: power source, method and value
 set -uo pipefail
-VERSION="${VERSION:-0.6.0}"
+VERSION="${VERSION:-0.7.0}"
 REF="${REF:-v$VERSION}"                                  # git tag the manifests are taken from
 RAW="${RAW:-https://raw.githubusercontent.com/georgeGeorgakakos/k3s-metrics-gateway/$REF}"
 ESTIMATES="${ESTIMATES:-on}"; VM_POWER="${VM_POWER:-on}"; HOSTS_FILE="${HOSTS_FILE:-}"; POWERJOULAR="${POWERJOULAR:-off}"

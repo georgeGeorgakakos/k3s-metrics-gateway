@@ -18,6 +18,7 @@ from .collectors import build
 from .collectors.base import Collector
 from .config import ClientConfig, GatewayCfg, parse_duration
 from .gateway import GatewayClient, GatewayError
+from .relay import HUB, SCHEME as RELAY_SCHEME
 from .model import Sample
 from .sinks import build_sink
 
@@ -253,7 +254,8 @@ class Engine:
                 if gid not in self.topologies:
                     await self._learn_topology(gid)
             else:
-                st.update(ok=False, error=f"{self.gws[gid].base_url}/health unreachable")
+                st.update(ok=False, error=(f"push-mode gateway '{self.gws[gid].relay}' not connected"
+                                           if self.gws[gid].relay else f"{self.gws[gid].base_url}/health unreachable"))
             await asyncio.sleep(30 if ok else 5)   # re-check quickly while it is down
 
     # ---------------- views for the UI ----------------
@@ -284,6 +286,8 @@ class Engine:
                 "summary": topo.get("summary"), "kubernetes_version": topo.get("kubernetes_version"),
                 "collectors": len(parts), "samples_last_run": sum(p.last_count for p in parts),
                 "errors": sum(1 for p in parts if p.last_error), "info": g.info,
+                "mode": "push" if g.url.startswith(RELAY_SCHEME) else "pull",
+                "relay": HUB.status().get(g.url[len(RELAY_SCHEME):]) if g.url.startswith(RELAY_SCHEME) else None,
             })
         return out
 

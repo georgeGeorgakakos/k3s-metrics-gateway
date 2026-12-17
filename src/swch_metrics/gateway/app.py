@@ -48,6 +48,7 @@ from .. import __version__
 from . import attacher as _attacher
 from . import energy as _energy
 from . import registrar as _registrar
+from . import relay as _relay
 from . import topology as _topology
 from .k8s import TIMEOUT, k8s, own_namespace
 
@@ -77,6 +78,10 @@ async def lifespan(_app: FastAPI):
     if r:
         r.start()
         _bg["registrar"] = r
+    p = _relay.RelayClient.from_env(lambda: _registrar.cluster_name(_latest_topology() or {}))
+    if p:
+        p.start()
+        _bg["relay"] = p
     yield
     for th in _bg.values():
         th.stop()
@@ -697,6 +702,7 @@ def status():
                                         "configmap": _topology.TOPOLOGY_CONFIGMAP},
         "sidecar_attacher": None if not a else {"targets": a.last, "error": a.last_error},
         "registration": None if not _bg.get("registrar") else _bg["registrar"].status(),
+        "push": None if not _bg.get("relay") else _bg["relay"].status(),
     }
 
 
@@ -705,7 +711,9 @@ def registration():
     r = _bg.get("registrar")
     if r is None:
         return {"enabled": False, "hint": "set REGISTER_URL (and REGISTER_TOKEN) to announce this gateway to EMS"}
-    return {"enabled": True, **r.status(), "payload": {**_registrar.registration_payload(_latest_topology()),
+    p = _bg.get("relay")
+    return {"enabled": True, **r.status(), "mode": "push" if _relay.push_mode() else "pull",
+            "push": p.status() if p else None, "payload": {**_registrar.registration_payload(_latest_topology()),
                                                        "api_key": "***" if API_KEY else None}}
 
 

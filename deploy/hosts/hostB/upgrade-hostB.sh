@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.6.0 (one sidecar, many gateways, energy collectors)
+# Host B (EMS, 193.225.251.34): upgrade the EMS sidecar to v0.7.0 (one sidecar, many gateways, energy collectors)
 # and enable self-registration of gateways. Keeps the API key and UI password as they are.
 # Also enables the OptimusDB trust sink if it is not on yet (TRUST_NS=optimusddc to limit it to OptimusDB pods).
 # Trust records (0.5.1): TRUST_RAW=on (default) stores the A1 / A3 inputs as-is, one trust_raw document per subject and
@@ -11,7 +11,7 @@
 # Prints the REGISTRATION TOKEN that every k3s host (incl. host A) needs.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"; K="sudo k3s kubectl"; NS=default; EMS=emsserver-ems-server
-VERSION="${VERSION:-0.6.0}"
+VERSION="${VERSION:-0.7.0}"
 IMG=ghcr.io/georgegeorgakakos/k3s-metrics-gateway:$VERSION
 UI="${UI:-http://localhost/swch-metrics-ui}"
 PW="${PW:-$(grep ' UI_PASSWORD:' "$DIR/hostB-ems.yaml" 2>/dev/null | awk '{print $2}')}"
@@ -121,8 +121,11 @@ curl -s -u "admin:$PW" "$UI/api/status" | python3 -c "
 import sys,json
 s=json.load(sys.stdin); r=s['registration']
 print('  ✓' if r['token_configured'] else '  ✗', 'registration endpoint: POST http://193.225.251.34/swch-metrics-ui/api/register')
+print('  ✓', 'push endpoint (edge devices behind NAT): ws://193.225.251.34/swch-metrics-ui/api/relay')
 for g in s['gateways']:
-    print('  ✓' if g['ok'] else '  ✗', 'gateway', g['id'], '->', g['url'], '| cluster', g['cluster'], '|', g['source'])"
+    mode = g.get('mode') or 'pull'
+    extra = (' | push, ' + ('connected' if (g.get('relay') or {}).get('connected') else 'NOT connected')) if mode == 'push' else ''
+    print('  ✓' if g['ok'] else '  ✗', 'gateway', g['id'], '->', g['url'], '| cluster', g['cluster'], '|', g['source'] + extra)"
 echo
 echo "REGISTRATION TOKEN (host A: bash upgrade-hostA.sh <token>; new hosts: bash make-autoregister-manifest.sh):"
 echo "  $TOKEN"

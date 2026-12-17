@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0: push mode for k3s hosts behind NAT
+Release notes and short deploy: [docs/release-0.7.0.md](docs/release-0.7.0.md); details: [docs/push-mode.md](docs/push-mode.md).
+
+- Gateway `CONNECT_MODE=push`: registers as `relay://<cluster>` and keeps one WebSocket open to the sidecar's
+  `/api/relay` (registration token); runs each request it receives against itself (API key enforced) and answers
+  on the same connection; reconnects with backoff. Status in `/registration` and `/status` (`push`).
+- Sidecar: `relay://` gateways in `/api/register`; WebSocket `/api/relay`; `GatewayClient` sends requests to a
+  push-mode gateway over its connection (waits up to `RELAY_CONNECT_WAIT` for a reconnect); `GET /api/relays`;
+  gateways show `mode` and `relay`; UI badge "push".
+- `onboard-k3s-host.sh`: `MODE=auto|push|pull` (auto: private host address and no `PUBLIC_URL` → push), stored
+  as `CONNECT_MODE` in the identity ConfigMap; step 6 waits for the push connection.
+- `upgrade-hostB.sh` lists the push endpoint and each gateway's mode.
+- Dependency `websockets>=12` made explicit.
+
 ## 0.6.0: pipower (PiEnergyMetrics_estimator) on every Raspberry Pi node
 Release notes and short deploy: [docs/release-0.6.0.md](docs/release-0.6.0.md); details: [docs/energy-pipower.md](docs/energy-pipower.md).
 

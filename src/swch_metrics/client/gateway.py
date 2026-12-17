@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from .config import GatewayCfg
+from .relay import RelayTransport, relay_name
 
 
 class GatewayError(RuntimeError):
@@ -18,9 +19,14 @@ class GatewayClient:
     def __init__(self, cfg: GatewayCfg) -> None:
         self.cfg = cfg
         headers = {"X-API-Key": cfg.api_key} if cfg.api_key else {}
-        self._http = httpx.AsyncClient(base_url=cfg.url.rstrip("/"), headers=headers,
+        base, transport = cfg.url.rstrip("/"), self.transport
+        name = relay_name(cfg.url)
+        if name and transport is None:          # push mode: the gateway keeps a connection open to us
+            base, transport = "http://relay.invalid", RelayTransport(name)
+        self.relay = name
+        self._http = httpx.AsyncClient(base_url=base, headers=headers,
                                        timeout=cfg.timeout, verify=cfg.verify_tls,
-                                       transport=self.transport)
+                                       transport=transport)
 
     @property
     def base_url(self) -> str:
@@ -45,6 +51,8 @@ class GatewayClient:
             return False
 
     def put_client_config_sync(self, namespace: str, text: str) -> None:
+        if self.relay:
+            raise GatewayError("config persistence needs a gateway reachable by URL, not a push-mode gateway")
         headers = {"X-API-Key": self.cfg.api_key} if self.cfg.api_key else {}
         r = httpx.put(f"{self.base_url}/client-config/{namespace}", json={"client.yaml": text},
                       headers=headers, timeout=self.cfg.timeout, verify=self.cfg.verify_tls)

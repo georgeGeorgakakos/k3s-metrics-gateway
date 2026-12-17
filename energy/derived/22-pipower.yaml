@@ -59,7 +59,7 @@ spec:
         - operator: Exists
       containers:
         - name: pipower
-          image: ghcr.io/georgegeorgakakos/pipower:0.6.0
+          image: ghcr.io/georgegeorgakakos/pipower:0.7.0
           env:
             - {name: OUT, value: /textfile/pipower.prom}
             - {name: INTERVAL, value: "5"}

@@ -16,6 +16,8 @@ Environment:
                       (or k3s.io/external-ip) of the first control-plane node, then its InternalIP
   CLUSTER_NAME        cluster name. Default: the topology's cluster name, then the first control-plane node
   REGISTER_INTERVAL   seconds between heartbeats (default 300)
+  CONNECT_MODE        pull (default) | push: register as relay://<cluster> and connect out to the sidecar
+                      (relay.py), for gateways that the EMS host cannot reach (edge devices behind NAT)
 
 With none of PUBLIC_URL / CLUSTER_NAME set, one identical manifest can be dropped on every new k3s host
 (/var/lib/rancher/k3s/server/manifests/): each gateway works out its own URL and name and registers itself.
@@ -70,9 +72,13 @@ def cluster_name(topo: dict) -> str | None:
 def registration_payload(topo: dict | None) -> dict[str, Any]:
     topo = topo or {}
     summ = topo.get("summary") or {}
+    push = os.getenv("CONNECT_MODE", "pull").strip().lower() in ("push", "relay", "outbound")
+    name = cluster_name(topo)
     return {
         "schema": "swarmchestrate.eu/gateway-registration/v1",
-        "url": public_url(topo),
+        # push mode: EMS cannot reach us; we keep a connection open to its /api/relay (see relay.py)
+        "url": (f"relay://{name}" if name else "") if push else public_url(topo),
+        "connect_mode": "push" if push else "pull",
         "api_key": os.getenv("API_KEY") or None,
         "cluster_name": cluster_name(topo),
         "cluster_uid": topo.get("cluster_id"),

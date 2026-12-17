@@ -237,7 +237,7 @@ function renderGateways() {
     <td><label class="switch"><input type="checkbox" data-gtoggle="${esc(g.id)}" ${g.enabled ? "checked" : ""}><span></span></label></td>
     <td><b>${esc(g.cluster)}</b><div class="muted">id ${esc(g.id)}${g.swarm_id ? " · " + esc(g.swarm_id) : ""}</div></td>
     <td><span class="gw-url">${esc(g.url)}</span>${g.cluster_uid ? `<div class="muted">uid ${esc(String(g.cluster_uid).slice(0, 13))}…</div>` : ""}</td>
-    <td>${badge(g.source)}${g.registered_at ? `<div class="muted">${ago(g.registered_at)}</div>` : ""}</td>
+    <td>${badge(g.source)}${g.mode === "push" ? ` ${badge("push")}<div class="muted">${g.relay?.connected ? "connected out" : "not connected"}</div>` : ""}${g.registered_at ? `<div class="muted">${ago(g.registered_at)}</div>` : ""}</td>
     <td>${g.summary ? `${g.summary.ready}/${g.summary.nodes} ready` : (g.info?.nodes ? `${g.info.nodes_ready ?? "?"}/${g.info.nodes}` : "–")}<div class="muted">${esc(g.kubernetes_version || g.info?.kubernetes_version || "")}</div></td>
     <td>${g.source === "registered" ? ago(g.last_heartbeat) : "–"}</td>
     <td class="num">${fmt(g.samples_last_run, 0)}</td>

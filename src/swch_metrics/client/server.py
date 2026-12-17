@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import Body, Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket
+from starlette.requests import HTTPConnection
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -20,10 +21,11 @@ from .. import __version__
 from .collectors import describe
 from .config import ConfigStore, expand_env, normalize_raw, slug, validate
 from .engine import Engine
+from .relay import HUB, SCHEME as RELAY_SCHEME
 from .sinks import describe_sinks
 
 UI_DIR = Path(__file__).parent / "ui"
-OPEN_PATHS = ("/healthz", "/api/register")      # /api/register has its own token check
+OPEN_PATHS = ("/healthz", "/api/register", "/api/relay")   # register and relay have their own token check
 log = logging.getLogger("swch.client.server")
 
 # fields of a registration that are copied into the gateway entry
@@ -46,7 +48,7 @@ def create_app(store: ConfigStore, engine: Engine | None = None) -> FastAPI:
     def eng() -> Engine:
         return state["engine"]
 
-    def auth(request: Request):
+    def auth(request: HTTPConnection):
         ui = validate(store.raw).ui
         if not ui.password or request.url.path in OPEN_PATHS:
             return
@@ -190,8 +192,9 @@ def create_app(store: ConfigStore, engine: Engine | None = None) -> FastAPI:
         if not secrets.compare_digest(given or "", token):
             raise HTTPException(401, "invalid registration token")
         url = str(payload.get("url") or "").rstrip("/")
-        if not url.startswith(("http://", "https://")):
-            raise HTTPException(422, "url must be the gateway URL reachable from the EMS host (http[s]://...)")
+        if not url.startswith(("http://", "https://", RELAY_SCHEME)):
+            raise HTTPException(422, "url must be the gateway URL reachable from the EMS host (http[s]://...), "
+                                     "or relay://<name> for a push-mode gateway")
         name = payload.get("cluster_name") or None
         uid = payload.get("cluster_uid") or None
 
@@ -233,6 +236,30 @@ def create_app(store: ConfigStore, engine: Engine | None = None) -> FastAPI:
                 live.info = info            # refresh details without a reload
         return {"id": g["id"], "action": action, "enabled": g.get("enabled", True), "cluster": g.get("cluster"),
                 "persisted": persisted, "poll_interval": validate(store.raw).default_interval}
+
+    def _registration_token_ok(headers) -> bool:
+        reg = validate(store.raw).registration
+        token = reg.effective_token()
+        if not reg.enabled or not token:
+            return False
+        h = headers.get("authorization", "")
+        given = h[7:] if h.lower().startswith("bearer ") else headers.get("x-registration-token", "")
+        return secrets.compare_digest(given or "", token)
+
+    @app.websocket("/api/relay")
+    async def relay(ws: WebSocket):
+        """Push mode: a gateway that EMS cannot reach keeps this connection open; requests to it go over it."""
+        name = (ws.query_params.get("name") or ws.headers.get("x-relay-name") or "").strip()
+        if not _registration_token_ok(ws.headers) or not name:
+            await ws.close(code=4401 if name else 4400)
+            return
+        await ws.accept()
+        peer = ws.headers.get("x-forwarded-for") or (ws.client.host if ws.client else "")
+        await HUB.serve(name, ws, peer)
+
+    @app.get("/api/relays")
+    def relay_status():
+        return HUB.status()
 
     @app.get("/api/config/download")
     def download():

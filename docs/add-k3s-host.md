@@ -184,6 +184,10 @@ hostname -I | awk '{print $1}'                               # IP that host B wi
 
 Pick a **unique cluster name** (lowercase, e.g. `edge-07`). It is used in EMS headers and OptimusDB `_id`s.
 
+> **Host behind NAT (edge device on a LAN)?** EMS cannot open its gateway. From release 0.7.0 the onboarding
+> switches such a host to **push mode** by itself: the gateway connects out to the EMS sidecar, so no port
+> forwarding is needed. See [push-mode.md](push-mode.md).
+
 ### Step 2 · Read the registration token (on host B)
 
 ```bash

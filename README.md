@@ -552,6 +552,8 @@ Step-by-step guide with diagrams and the end-to-end test (UI → EMS → Optimus
 | [docs/query-kbtrust.md](docs/query-kbtrust.md) | Reading the trust records back from OptimusDB `kbtrust`: filters, `curl` queries, `kbtrust-query.sh` |
 | [docs/metrics-raw-and-calculated.md](docs/metrics-raw-and-calculated.md) | **Every metric, raw vs calculated:** commands to read each value straight from k3s, through the gateway and in the UI; every formula (gateway, sidecar, trust) |
 | [docs/energy-e2e.md](docs/energy-e2e.md) | **Energy end to end:** once per cluster, automatic per node (VM, bare metal, Pi, Jetson, ARM), path to EMS, manual one-time actions, checks, Netdata detection and use |
+| [docs/release-0.7.0.md](docs/release-0.7.0.md) | **Release 0.7.0:** push mode for k3s hosts behind NAT (edge devices), how to deploy |
+| [docs/push-mode.md](docs/push-mode.md) | Push mode: the gateway connects out to the EMS sidecar; no port forwarding for edge devices |
 | [docs/release-0.6.0.md](docs/release-0.6.0.md) | **Release 0.6.0:** pipower (PiEnergyMetrics_estimator) on every Raspberry Pi node, how to deploy |
 | [docs/energy-pipower.md](docs/energy-pipower.md) | pipower on Raspberry Pi nodes: measured (Pi 5 PMIC) or estimated (Pi 4 model), metrics, constants, check |
 | [docs/release-0.5.3.md](docs/release-0.5.3.md) | **Release 0.5.3:** swch-vm-power fix (scikit-learn for the Cloud Energy model); otherwise as 0.5.2 |
